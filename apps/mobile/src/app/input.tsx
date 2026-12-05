@@ -22,6 +22,7 @@ export default function InputScreen() {
   const [isLeapMonth, setLeapMonth] = useState(false);
   const [date, setDate] = useState('');
   const [time, setTime] = useState('');
+  const [selectedHour, setSelectedHour] = useState<string>();
   const [timeUnknown, setTimeUnknown] = useState(false);
   const [regionCode, setRegionCode] = useState('11');
   const [jasiMode, setJasiMode] = useState<Options['jasiMode']>('UNIFIED');
@@ -150,6 +151,8 @@ export default function InputScreen() {
     }
   }
 
+  const slots = hourSlots(longitudeCorrection ? correction : 0);
+  const selectedSlot = timeUnknown ? undefined : slots.find(slot => slot.label === selectedHour && slot.center === fmtTime(time));
   if (loadingDraft) return <View style={[st.screen, st.loadingDraft]}><ActivityIndicator color={C.ink2} accessibilityLabel="입력한 정보를 불러오는 중" /></View>;
 
   return (
@@ -219,14 +222,21 @@ export default function InputScreen() {
               <TextInput
                 editable={!timeUnknown}
                 value={timeUnknown ? '' : fmtTime(time)}
-                onChangeText={t => { markStarted(); setTime(onlyDigits(t, 4)); clearServerError('birthTime'); }}
+                onChangeText={t => {
+                  markStarted();
+                  setTime(onlyDigits(t, 4));
+                  setSelectedHour(undefined);
+                  clearServerError('birthTime');
+                }}
                 onBlur={() => setTouched(x => ({ ...x, time: true }))}
                 keyboardType="number-pad" inputMode="numeric" maxLength={5}
                 placeholder={timeUnknown ? '시간 모름' : '14:30'} placeholderTextColor={C.ink3}
-                style={[st.input, st.grow, timeUnknown && st.inputDisabled, !!timeError && st.inputError]}
+                style={[st.input, st.timeInput, timeUnknown && st.inputDisabled, !!timeError && st.inputError]}
                 accessibilityLabel="태어난 시간 4자리"
               />
-              <Button variant="secondary" label="시간대로 선택" onPress={() => setSheet('hour')} disabled={timeUnknown} />
+              <Button variant="secondary" label={selectedSlot ? `${selectedSlot.label} ${selectedSlot.hanja}時` : '시간대 선택'}
+                accessibilityLabel={selectedSlot ? `선택한 시간대 ${selectedSlot.label}, 바꾸기` : '시간대 선택'}
+                onPress={() => setSheet('hour')} disabled={timeUnknown} />
             </View>
             {timeUnknown ? <Text style={st.helper}>시주를 제외한 6글자로 풀이합니다.</Text> : <ErrorText>{timeError}</ErrorText>}
           </View>
@@ -315,10 +325,17 @@ export default function InputScreen() {
           고르면 구간의 가운데 시각으로 채웁니다.
         </Text>
         <ScrollView>
-          {hourSlots(longitudeCorrection ? correction : 0).map(slot => (
+          {slots.map(slot => (
             <Pressable
-              key={slot.label} style={st.listItem} accessibilityRole="button"
-              onPress={() => { setTime(slot.center.replace(':', '')); setTouched(x => ({ ...x, time: true })); clearServerError('birthTime'); setSheet(null); }}
+              key={slot.label} style={st.listItem} accessibilityRole="button" accessibilityState={{ selected: selectedSlot?.label === slot.label }}
+              onPress={() => {
+                markStarted();
+                setTime(slot.center.replace(':', ''));
+                setSelectedHour(slot.label);
+                setTouched(x => ({ ...x, time: true }));
+                clearServerError('birthTime');
+                setSheet(null);
+              }}
             >
               <Text style={st.listText}>{slot.label} <Text style={st.hanja}>{slot.hanja}</Text></Text>
               <Text style={[st.helper, st.tabular]}>{slot.range}</Text>
@@ -359,6 +376,7 @@ const st = StyleSheet.create({
     minHeight: 48, fontSize: 16, color: C.ink, fontVariant: ['tabular-nums'],
   },
   inputError: { borderColor: C.danger },
+  timeInput: { flex: 1, minWidth: 0 },
   inputDisabled: { backgroundColor: C.tint },
   select: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   selectText: { fontSize: 16, color: C.ink },

@@ -70,7 +70,7 @@ export function Segmented<T extends string>({ label, options, value, onChange }:
   );
 }
 
-export function Button({ label, onPress, disabled, loading, loadingLabel = '처리 중…', variant = 'primary', size = 'md', expanded }: {
+export function Button({ label, onPress, disabled, loading, loadingLabel = '처리 중…', variant = 'primary', size = 'md', expanded, accessibilityLabel = label }: {
   label: string;
   onPress: () => void;
   disabled?: boolean;
@@ -78,6 +78,7 @@ export function Button({ label, onPress, disabled, loading, loadingLabel = '처�
   loadingLabel?: string;
   variant?: 'primary' | 'secondary';
   expanded?: boolean;
+  accessibilityLabel?: string;
   size?: 'md' | 'sm'; // sm: 카드 안 보조 버튼. 보이는 높이는 38이지만 hitSlop으로 터치 영역 44 이상 유지
 }) {
   const primary = variant === 'primary';
@@ -88,7 +89,7 @@ export function Button({ label, onPress, disabled, loading, loadingLabel = '처�
       disabled={disabled || loading}
       hitSlop={small ? 6 : undefined}
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled: !!(disabled || loading), busy: !!loading, expanded }}
       style={({ pressed }) => [s.button, small && s.buttonSm, primary ? s.primary : s.secondary, disabled && s.buttonDisabled, pressed && s.pressed]}
     >
