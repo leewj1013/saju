@@ -59,12 +59,15 @@ export const errorMessage = (code: string) => MESSAGES[code] ?? '결과를 만�
 // ── 로그인 (웹 베타: 서버 세션 쿠키). 앱 스토어 빌드는 토큰 방식이 따로 필요해 지금은 웹에서만 노출
 export type Me = { userId: string };
 
-/** 지금 로그인돼 있으면 사용자, 아니면 null (서버에 연결할 수 없을 때도 null) */
-export async function fetchMe(): Promise<Me | null> {
+/** 지금 로그인돼 있으면 사용자, 아니면 null. 시작 화면은 연결 실패를 별도로 표시한다. */
+export async function fetchMe({ signal, strict = false }: { signal?: AbortSignal; strict?: boolean } = {}): Promise<Me | null> {
   try {
-    const res = await fetch(`${API_URL}/v1/me`, { credentials: 'include' });
-    return res.ok ? (await res.json()).user : null;
-  } catch {
+    const res = await fetch(`${API_URL}/v1/me`, { credentials: 'include', signal });
+    if (res.status === 401) return null;
+    if (!res.ok) throw new Error('Session check failed');
+    return (await res.json()).user;
+  } catch (error) {
+    if (strict) throw error;
     return null;
   }
 }
@@ -130,8 +133,8 @@ async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   return body as T;
 }
 
-export const requestReading = (profile: Profile, options: Options) =>
-  api<Reading>('/v1/readings', { method: 'POST', body: JSON.stringify({ profile, options }) });
+export const requestReading = (profile: Profile, options: Options, signal?: AbortSignal) =>
+  api<Reading>('/v1/readings', { method: 'POST', body: JSON.stringify({ profile, options }), signal });
 
 // ── 사주 보관함 (로그인 필요)
 export const TAGS = [
@@ -169,7 +172,7 @@ export const openProfile = (profileId: string) =>
 export type Shared = { profile: Profile; options: Options; hideBirth: boolean; expiresAt: string; reading: Reading };
 export const createShare = (profileId: string, hideBirth: boolean) =>
   api<{ token: string; expiresAt: string }>(`/v1/profiles/${encodeURIComponent(profileId)}/share`, { method: 'POST', body: JSON.stringify({ hideBirth }) });
-export const openShare = (token: string) => api<Shared>(`/v1/share/${encodeURIComponent(token)}`);
+export const openShare = (token: string, signal?: AbortSignal) => api<Shared>(`/v1/share/${encodeURIComponent(token)}`, { signal });
 export const deleteProfile = (profileId: string) =>
   api<void>(`/v1/profiles/${encodeURIComponent(profileId)}`, { method: 'DELETE' });
 
@@ -205,8 +208,8 @@ export const requestMatch = (a: Person, b: MatchPerson, relation: Relation) =>
 // 궁합 결과 공유 (회원 · 30일 · 기본 가림). 받은 사람은 /m/토큰 으로 로그인 없이 연다
 export const createMatchShare = (a: Person, b: MatchPerson, relation: Relation, hideBirth: boolean) =>
   api<{ token: string; expiresAt: string }>('/v1/match-shares', { method: 'POST', body: JSON.stringify({ a, b: wire(b), relation, hideBirth }) });
-export const openMatchShare = (token: string) =>
-  api<MatchResult & { hideBirth: boolean; expiresAt: string }>(`/v1/match-shares/${encodeURIComponent(token)}`);
+export const openMatchShare = (token: string, signal?: AbortSignal) =>
+  api<MatchResult & { hideBirth: boolean; expiresAt: string }>(`/v1/match-shares/${encodeURIComponent(token)}`, { signal });
 
 export type MatchDraft = { a?: Person; b?: MatchPerson; relation: Relation };
 export type SavedMatch = { a: Person; b: MatchPerson; result: MatchResult };

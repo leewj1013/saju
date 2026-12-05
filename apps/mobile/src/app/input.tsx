@@ -1,11 +1,12 @@
 // SCR-INPUT-01 사주 입력 + SCR-INPUT-02 확인 시트 (PRD §7.1)
 import { useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button, C, ErrorText, Label, Segmented, Sheet } from '../components/ui';
 import {
   REGIONS, ReadingError, checkDate, checkTime, correctionMin, errorMessage, formatMin, hasLeapMonth, hourSlots,
-  listProfiles, loadMatchDraft, openProfile, regionName, requestReading, saveLast, saveMatchDraft, track,
+  listProfiles, loadLast, loadMatchDraft, openProfile, regionName, requestReading, saveLast, saveMatchDraft, track,
 } from '../lib/saju';
 import type { ArchivedProfile, Gender, Options, Profile } from '../lib/saju';
 
@@ -14,6 +15,7 @@ const fmtDate = (d: string) => d.slice(0, 4) + (d.length > 4 ? `.${d.slice(4, 6)
 const fmtTime = (d: string) => d.slice(0, 2) + (d.length > 2 ? `:${d.slice(2)}` : '');
 
 export default function InputScreen() {
+  const { bottom } = useSafeAreaInsets();
   const [name, setName] = useState('');
   const [gender, setGender] = useState<Gender | null>(null);
   const [calendar, setCalendar] = useState<Profile['calendar']>('SOLAR');
@@ -30,8 +32,32 @@ export default function InputScreen() {
   const [loading, setLoading] = useState(false);
   const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
   // for=a|b: 궁합 고르기에서 사람을 새로 입력하러 온 경우. 결과 화면 대신 궁합 화면으로 돌아간다
-  const { login, for: target } = useLocalSearchParams<{ login?: string; for?: string }>();
+  const { login, for: target, edit } = useLocalSearchParams<{ login?: string; for?: string; edit?: string }>();
   const matchSide = target === 'a' || target === 'b' ? target : null;
+  const editingLast = !matchSide && edit === 'last';
+  const [loadingDraft, setLoadingDraft] = useState(editingLast);
+  useEffect(() => {
+    if (!editingLast) return;
+    let active = true;
+    loadLast().then(saved => {
+      if (!active) return;
+      if (saved) {
+        const { profile, options } = saved;
+        setName(profile.name);
+        setGender(profile.gender);
+        setCalendar(profile.calendar);
+        setLeapMonth(profile.isLeapMonth);
+        setDate(onlyDigits(profile.birthDate, 8));
+        setTime(onlyDigits(profile.birthTime ?? '', 4));
+        setTimeUnknown(profile.birthTime === null);
+        setRegionCode(profile.regionCode);
+        setJasiMode(options.jasiMode);
+        setLongitudeCorrection(options.longitudeCorrection);
+      }
+      setLoadingDraft(false);
+    });
+    return () => { active = false; };
+  }, [editingLast]);
 
   // 대표 사주 (PRD §3.3 홈): 로그인했고 대표를 지정했을 때만. 로그인 전이면 조용히 넘어간다
   const [primary, setPrimary] = useState<ArchivedProfile | null>(null);
@@ -124,13 +150,15 @@ export default function InputScreen() {
     }
   }
 
+  if (loadingDraft) return <View style={[st.screen, st.loadingDraft]}><ActivityIndicator color={C.ink2} accessibilityLabel="입력한 정보를 불러오는 중" /></View>;
+
   return (
     <KeyboardAvoidingView style={st.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       {matchSide && <Stack.Screen options={{ title: matchSide === 'b' ? '궁합 상대 입력' : '궁합 · 내 사주 입력' }} />}
       <ScrollView contentContainerStyle={st.page} keyboardShouldPersistTaps="handled">
         <View style={st.form}>
           {login === 'failed' && <ErrorText>Google 로그인에 실패했습니다. 잠시 뒤 다시 시도해 주세요.</ErrorText>}
-          {primary && !matchSide && (
+          {primary && !matchSide && !editingLast && (
             <View style={st.last}>
               <View style={{ flex: 1, gap: 2 }}>
                 <Text style={st.lastLabel}>대표 사주</Text>
@@ -142,19 +170,6 @@ export default function InputScreen() {
               <Button variant="secondary" label="열기" onPress={openPrimary} loading={openingPrimary} loadingLabel="여는 중…" />
             </View>
           )}
-
-          <View style={st.field}>
-            <Label>이름 (선택)</Label>
-            <TextInput
-              value={name} onChangeText={t => { markStarted(); setName(t); }} maxLength={12} placeholder="홍길동" placeholderTextColor={C.ink3}
-              style={st.input} accessibilityLabel="이름" autoComplete="off"
-            />
-          </View>
-
-          <View style={st.field}>
-            <Label required>성별</Label>
-            <Segmented label="성별" value={gender} onChange={v => { markStarted(); setGender(v); }} options={[{ value: 'M', label: '남' }, { value: 'F', label: '여' }]} />
-          </View>
 
           <View style={st.field}>
             <View style={st.row}>
@@ -211,9 +226,22 @@ export default function InputScreen() {
                 style={[st.input, st.grow, timeUnknown && st.inputDisabled, !!timeError && st.inputError]}
                 accessibilityLabel="태어난 시간 4자리"
               />
-              <Button variant="secondary" label="12지시" onPress={() => setSheet('hour')} disabled={timeUnknown} />
+              <Button variant="secondary" label="시간대로 선택" onPress={() => setSheet('hour')} disabled={timeUnknown} />
             </View>
             {timeUnknown ? <Text style={st.helper}>시주를 제외한 6글자로 풀이합니다.</Text> : <ErrorText>{timeError}</ErrorText>}
+          </View>
+
+          <View style={st.field}>
+            <Label required>성별</Label>
+            <Segmented label="성별" value={gender} onChange={v => { markStarted(); setGender(v); }} options={[{ value: 'M', label: '남' }, { value: 'F', label: '여' }]} />
+          </View>
+
+          <View style={st.field}>
+            <Label>이름 (선택)</Label>
+            <TextInput
+              value={name} onChangeText={t => { markStarted(); setName(t); }} maxLength={12} placeholder="홍길동" placeholderTextColor={C.ink3}
+              style={st.input} accessibilityLabel="이름" autoComplete="off"
+            />
           </View>
 
           <View style={st.field}>
@@ -258,17 +286,14 @@ export default function InputScreen() {
             )}
           </View>
 
-          <View style={st.field}>
-            <ErrorText>{serverErrors.form}</ErrorText>
-            <Button label={matchSide ? '궁합에 넣기' : '사주 결과 보기'} onPress={() => setSheet('confirm')} disabled={!canSubmit} />
-            {!canSubmit && (
-              <Text style={[st.helper, st.center]}>
-                성별, 생년월일, 태어난 시간을 입력하면 {matchSide ? '궁합에 넣을' : '결과를 볼'} 수 있어요.
-              </Text>
-            )}
-          </View>
         </View>
       </ScrollView>
+      <View style={[st.footer, { paddingBottom: Math.max(12, bottom) }]}>
+        <View style={[st.form, st.field]}>
+          <ErrorText>{serverErrors.form}</ErrorText>
+          <Button label={matchSide ? '궁합에 넣기' : '사주 결과 보기'} onPress={() => setSheet('confirm')} disabled={!canSubmit} />
+        </View>
+      </View>
 
       <Sheet visible={sheet === 'region'} title="태어난 지역" onClose={() => setSheet(null)}>
         <ScrollView>
@@ -284,7 +309,7 @@ export default function InputScreen() {
         </ScrollView>
       </Sheet>
 
-      <Sheet visible={sheet === 'hour'} title="12지시로 고르기" onClose={() => setSheet(null)}>
+      <Sheet visible={sheet === 'hour'} title="태어난 시간대" onClose={() => setSheet(null)}>
         <Text style={st.helper}>
           {longitudeCorrection ? `${regionName(regionCode)} 경도 보정 ${formatMin(correction)}을 반영한 시각입니다. ` : ''}
           고르면 구간의 가운데 시각으로 채웁니다.
@@ -302,7 +327,7 @@ export default function InputScreen() {
         </ScrollView>
       </Sheet>
 
-      <Sheet visible={sheet === 'confirm'} title="입력한 정보를 확인해 주세요" onClose={() => setSheet(null)}>
+      <Sheet visible={sheet === 'confirm'} title="입력한 정보를 확인해 주세요" closeLabel="수정" onClose={() => setSheet(null)}>
         <View style={st.confirm}>
           <Text style={st.confirmMain}>
             {calendar === 'SOLAR' ? '양력' : `음력${isLeapMonth ? ' 윤달' : ''}`} {fmtDate(date)} {timeUnknown ? '· 시간 모름' : fmtTime(time)}
@@ -311,12 +336,7 @@ export default function InputScreen() {
           <Text style={st.confirmLine}>{gender === 'F' ? '여' : '남'} · {regionName(regionCode)}{name.trim() ? ` · ${name.trim()}` : ''}</Text>
           <Text style={st.helper}>계산 방식: {methodSummary}</Text>
         </View>
-        <View style={st.row}>
-          <View style={st.grow}><Button variant="secondary" label="수정" onPress={() => setSheet(null)} /></View>
-          <View style={st.grow}>
-            <Button label={matchSide ? '이 사람으로 고르기' : '운세 보기'} onPress={submit} loading={loading} loadingLabel={matchSide ? '확인하는 중…' : '결과를 만드는 중…'} />
-          </View>
-        </View>
+        <Button label={matchSide ? '이 사람으로 고르기' : '운세 보기'} onPress={submit} loading={loading} loadingLabel={matchSide ? '확인하는 중…' : '결과를 만드는 중…'} />
       </Sheet>
     </KeyboardAvoidingView>
   );
@@ -324,12 +344,13 @@ export default function InputScreen() {
 
 const st = StyleSheet.create({
   screen: { flex: 1, backgroundColor: C.ground },
-  page: { padding: 20, paddingBottom: 48, alignItems: 'center' },
+  loadingDraft: { alignItems: 'center', justifyContent: 'center' },
+  page: { padding: 20, paddingBottom: 24, alignItems: 'center' },
+  footer: { alignItems: 'center', paddingHorizontal: 20, paddingTop: 12, borderTopWidth: 1, borderTopColor: C.ruleSoft, backgroundColor: C.ground },
   form: { width: '100%', maxWidth: 560, gap: 24 },
   field: { gap: 8 },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   grow: { flex: 1 },
-  center: { textAlign: 'center' },
   bold: { fontWeight: '600' },
   tabular: { fontVariant: ['tabular-nums'] },
   calendarToggle: { width: 150 },

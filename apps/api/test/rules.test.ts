@@ -2,7 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { buildReport, evalExpr, render } from '../src/rules/engine.ts';
+import { buildReport, evalExpr, render, withTodayScoreReport } from '../src/rules/engine.ts';
+import { calculate } from '../src/engine/index.ts';
 import type { Rule, RuleSet } from '../src/rules/engine.ts';
 import { generateConditions } from '../src/rules/conditions.ts';
 import { SAMPLE_CHART, SAMPLE_MATCH, coverage, loadRuleSet, parseCsv, validateRuleSet } from '../src/rules/authoring.ts';
@@ -11,6 +12,28 @@ const conds = Object.fromEntries(generateConditions().map(c => [c.code, c]));
 const content = () => loadRuleSet(path.resolve(import.meta.dirname, '../content'), 'test');
 const codesOf = (report: ReturnType<typeof buildReport>, category: string, section: string) =>
   report.categories.find(c => c.category === category)!.sections.find(s => s.section === section)!.items.map(i => i.ruleCode);
+
+test('오늘 점수 카드와 풀이의 근거가 일치하고, 같은 점수라도 조언이 달라질 수 있다', () => {
+  const { ruleSet } = content();
+  const makeDay = (asOf: number) => {
+    const { chart } = calculate(
+      { gender: 'M', calendar: 'SOLAR', birthDate: '1985-03-15', birthTime: '14:30', regionCode: '11' },
+      { jasiMode: 'UNIFIED', longitudeCorrection: true },
+      asOf,
+    );
+    const basic = buildReport(chart, ruleSet);
+    const sections = withTodayScoreReport(basic, chart).categories.find(c => c.category === 'TODAY')!.sections;
+    const reasons = sections.find(s => s.section === 'SCORE_FACTORS')?.items ?? [];
+    assert.deepEqual(reasons.map(r => r.title), chart.today.points.map(p => p.label));
+    assert.ok(reasons.length <= 2);
+    return { score: chart.today.score, reasons, advice: sections.find(s => s.section === 'ADVICE')!.items[0].text };
+  };
+  const days = Array.from({ length: 60 }, (_, i) => makeDay(Date.UTC(2026, 11, 1 + i, 3)));
+  assert.deepEqual(days[0], makeDay(Date.UTC(2026, 11, 1, 9)));
+  assert.ok(days.some((a, i) => days.slice(i + 1).some(b =>
+    a.score === b.score && a.advice !== b.advice && JSON.stringify(a.reasons) !== JSON.stringify(b.reasons),
+  )));
+});
 
 test('조건 코드 170개(개인 133 · 궁합 37), 코드 중복 없음, 모든 경로가 chart · 궁합 ctx에 존재', () => {
   const list = generateConditions();

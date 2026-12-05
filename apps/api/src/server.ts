@@ -7,7 +7,7 @@ import fastifyStatic from '@fastify/static';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { calculate, SajuInputError } from './engine/index.ts';
 import type { SajuInput, SajuOptions } from './engine/index.ts';
-import { buildMatchReport, buildReport } from './rules/engine.ts';
+import { buildMatchReport, buildReport, withTodayScoreReport } from './rules/engine.ts';
 import { RELATIONS } from './engine/match.ts';
 import type { Relation } from './engine/match.ts';
 import type { RuleSet } from './rules/engine.ts';
@@ -223,7 +223,8 @@ export function buildServer({
   // 계산 + 해석 응답. 입력이 틀리면 SajuInputError를 던진다 (새 결과 · 보관함 열기 공용)
   const buildReading = (profile: SajuInput & { name?: string }, options: SajuOptions) => {
     const { chart, converted, notices } = calculate(profile, options, now());
-    return { converted, notices, chart, report: publicReport(buildReport(chart, ruleSet, profile.name?.trim())) };
+    const report = withTodayScoreReport(buildReport(chart, ruleSet, profile.name?.trim()), chart);
+    return { converted, notices, chart, report: publicReport(report) };
   };
 
   type Person = { profile: SajuInput & { name?: string }; options: SajuOptions };

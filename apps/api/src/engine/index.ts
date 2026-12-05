@@ -58,6 +58,13 @@ const TODAY_HELPFUL: Record<string, string[]> = {
 const TODAY_GROUP_KO: Record<string, string> = {
   BIGEOP: '비겁', SIKSANG: '식상', JAESEONG: '재성', GWANSEONG: '관성', INSEONG: '인성',
 };
+const TODAY_GROUP_ACTION: Record<string, [string, string]> = {
+  BIGEOP: ['믿을 만한 동료 한 사람에게 의견을 물어보세요', '혼자 하던 일 하나를 동료와 상의해 보세요'],
+  SIKSANG: ['떠오른 아이디어를 한 줄 적어 보세요', '미뤄 둔 생각을 짧은 초안으로 옮겨 보세요'],
+  JAESEONG: ['미뤄 둔 지출 내역 하나를 정리해 보세요', '오늘 쓸 돈의 한도를 먼저 정해 보세요'],
+  GWANSEONG: ['오늘 맡은 일의 마감 시간을 확인해 보세요', '중요한 약속 하나를 일정표에 적어 보세요'],
+  INSEONG: ['오늘 필요한 정보 하나를 찾아보세요', '궁금한 점 하나를 적어 조언을 구해 보세요'],
+};
 
 /**
  * 오늘의 운세 점수. 궁합 점수(match.ts)와 같은 방식으로 기준 60에서 가감하고 45~95로 자른다.
@@ -68,26 +75,31 @@ function todayScore(today: { stemGroup: string; branchGroup: string; fillsMissin
   // 중화(빈 목록)는 가감 없음. 반가운 십성은 올리고, 아닌 십성은 그보다 작게 내린다
   const weigh = (group: string, w: number) => (helpful.length === 0 ? 0 : helpful.includes(group) ? w : -Math.round(w * 0.75));
 
-  let score = 60;
-  score += weigh(today.stemGroup, 8);
-  score += weigh(today.branchGroup, 8);
-  if (today.dayStemCombine) score += 8;
-  if (today.dayBranchCombine) score += 10;
-  if (today.dayBranchClash) score -= 12;
-  if (today.fillsMissing) score += 5;
-  score = Math.max(45, Math.min(95, score));
+  const factors: { label: string; delta: number; detail: string; actions: [string, string] }[] = [];
+  const add = (delta: number, label: string, detail: string, actions: [string, string]) => {
+    if (delta) factors.push({ label, delta, detail, actions });
+  };
+  for (const g of new Set([today.stemGroup, today.branchGroup])) {
+    const delta = weigh(g, 8) * (today.stemGroup === today.branchGroup ? 2 : 1);
+    const label = TODAY_GROUP_KO[g];
+    add(delta, delta > 0 ? `${label}의 기운` : `${label}의 기운에 주의`,
+      delta > 0 ? `오늘의 ${label} 기운이 사주의 균형을 돕는 흐름으로 읽힙니다.` : `오늘의 ${label} 기운이 사주의 균형에 부담을 더하는 흐름으로 읽힙니다.`,
+      delta > 0 ? TODAY_GROUP_ACTION[g] : ['새 일을 늘리기 전에 오늘 할 일 하나를 먼저 정해 보세요', '이미 잡힌 약속과 여유 시간을 먼저 살펴보세요']);
+  }
+  if (today.dayStemCombine) add(8, '일간과 합', '새로운 제안에 귀를 기울이기 좋은 흐름입니다.', ['관심 가는 제안에 조건을 한 가지 물어보세요', '미뤄 둔 연락 한 건을 가볍게 보내 보세요']);
+  if (today.dayBranchCombine) add(10, '일지와 합', '가까운 사람과 호흡을 맞추기 좋은 흐름입니다.', ['가까운 사람에게 작은 부탁 하나를 꺼내 보세요', '함께할 일의 역할을 먼저 상의해 보세요']);
+  if (today.dayBranchClash) add(-12, '일지와 충', '가까운 사람과 일정이나 약속이 엇갈리기 쉬운 흐름입니다.', ['바뀐 일정이 있다면 상대에게 한 번 더 확인해 보세요', '중요한 약속의 시간과 장소를 다시 확인해 보세요']);
+  if (today.fillsMissing) add(5, '부족한 오행을 채움', '평소 사주에 부족한 기운이 오늘 일진에 들어오는 흐름입니다.', ['평소와 다른 방법을 작은 일 하나에 시도해 보세요', '새로 떠오른 생각 하나를 메모해 보세요']);
+  const rawScore = factors.reduce((sum, factor) => sum + factor.delta, 60);
+  const score = Math.max(45, Math.min(95, rawScore));
   const band = score >= 82 ? 'TODAY_GREAT' : score >= 70 ? 'TODAY_GOOD' : score >= 58 ? 'TODAY_FAIR' : 'TODAY_CARE';
 
-  // 결과 화면의 근거 칩 (좋음 · 주의). 점수를 움직인 것만 넣는다
-  const points: { label: string; tone: 'good' | 'care' }[] = [];
-  const point = (on: boolean, label: string, tone: 'good' | 'care') => { if (on) points.push({ label, tone }); };
-  point(today.dayStemCombine, '일간과 합', 'good');
-  point(today.dayBranchCombine, '일지와 합', 'good');
-  point(today.fillsMissing, '부족한 오행을 채움', 'good');
-  for (const g of [today.stemGroup, today.branchGroup]) {
-    point(helpful.includes(g) && !points.some(p => p.label === `${TODAY_GROUP_KO[g]}의 기운`), `${TODAY_GROUP_KO[g]}의 기운`, 'good');
-  }
-  point(today.dayBranchClash, '일지와 충', 'care');
+  factors.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+  const first = factors[0];
+  const second = first && (factors.find(f => Math.sign(f.delta) !== Math.sign(first.delta)) ?? factors[1]);
+  const points = [first, second].filter(f => f !== undefined).map(f => ({
+    label: f.label, tone: f.delta > 0 ? 'good' as const : 'care' as const, detail: f.detail, actions: f.actions,
+  }));
 
   return { score, band, points };
 }

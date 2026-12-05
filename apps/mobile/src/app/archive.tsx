@@ -117,7 +117,8 @@ export default function ArchiveScreen() {
   }
 
   const { profiles, limit } = state;
-  const shown = filter === 'ALL' ? profiles : profiles.filter(p => p.tag === filter);
+  const shown = profiles.filter(p => filter === 'ALL' || p.tag === filter)
+    .toSorted((a, b) => Number(b.isPrimary) - Number(a.isPrimary));
   // 이 사주를 "상대"로 궁합 보기. "나"는 대표 사주 (대표가 없거나 이 사주면 고르던 값 유지), 관계는 태그로
   const matchWith = async (p: ArchivedProfile) => {
     const draft = await loadMatchDraft();
@@ -193,6 +194,9 @@ export default function ArchiveScreen() {
                         onPress={() => change(p.profileId, { isPrimary: !p.isPrimary })} loading={busy} loadingLabel="바꾸는 중…"
                       />
                     </View>
+                    <View style={st.actions}>
+                      <Button variant="secondary" label="삭제" onPress={() => { setEditId(null); setConfirmId(p.profileId); }} disabled={busy} />
+                    </View>
                   </View>
                 )}
 
@@ -210,10 +214,9 @@ export default function ArchiveScreen() {
                       </View>
                       <Button variant="secondary" label="궁합" onPress={() => matchWith(p)} disabled={busy} />
                       <Button
-                        variant="secondary" label={editing ? '닫기' : '태그·대표'}
-                        onPress={() => setEditId(editing ? null : p.profileId)} disabled={busy}
+                        variant="secondary" label={editing ? '관리 닫기' : '관리'}
+                        expanded={editing} onPress={() => setEditId(editing ? null : p.profileId)} disabled={busy}
                       />
-                      <Button variant="secondary" label="삭제" onPress={() => { setEditId(null); setConfirmId(p.profileId); }} disabled={busy} />
                     </>
                   )}
                 </View>

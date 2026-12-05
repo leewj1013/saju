@@ -86,10 +86,11 @@ export default function MatchScreen() {
 
   const slot = (side: Side) => {
     const person = draft[side];
+    const chooseLabel = side === 'b' ? '상대 선택' : '내 사주 선택';
     return (
       <Pressable
         onPress={() => setPicking(side)} accessibilityRole="button"
-        accessibilityLabel={`${SIDE_LABEL[side]}, ${person ? `${personName(person) || '이름 없음'}, 바꾸기` : '고르기'}`}
+        accessibilityLabel={person ? `${SIDE_LABEL[side]}, ${personName(person) || '이름 없음'}, 바꾸기` : chooseLabel}
         style={({ pressed }) => [st.slot, !person && st.slotEmpty, pressed && st.pressed]}
       >
         <Text style={st.slotLabel}>{SIDE_LABEL[side]}</Text>
@@ -100,7 +101,7 @@ export default function MatchScreen() {
             <Text style={st.link}>바꾸기</Text>
           </>
         ) : (
-          <Text style={st.slotAdd}>+ 고르기</Text>
+          <Text style={st.slotAdd}>{chooseLabel}</Text>
         )}
       </Pressable>
     );
@@ -121,13 +122,12 @@ export default function MatchScreen() {
           <View style={st.field}>
             <Text style={st.label}>관계</Text>
             <Segmented label="관계" value={draft.relation} onChange={relation => update({ ...draft, relation })} options={RELATIONS} />
-            <Text style={st.meta}>관계에 따라 풀이가 달라져요. 연인은 연애·결혼, 가족·친구는 소통 풀이를 함께 보여 드려요.</Text>
           </View>
 
           <ErrorText>{error}</ErrorText>
           <Button label="궁합 보기" onPress={submit} disabled={!ready} loading={loading} loadingLabel="궁합을 보는 중…" />
           <Text style={[st.meta, st.center]}>
-            {ready ? '궁합 결과는 이 기기에만 남고 서버에 저장하지 않아요.' : '두 사람을 고르면 궁합을 볼 수 있어요.'}
+            {ready ? '궁합 결과는 이 기기에만 남고 서버에 저장하지 않아요.' : draft.a ? '상대 사주를 선택해 주세요.' : draft.b ? '내 사주를 선택해 주세요.' : '두 사람의 사주를 선택해 주세요.'}
           </Text>
         </View>
       </ScrollView>

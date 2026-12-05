@@ -1,14 +1,14 @@
 // 궁합 보기 ②: 두 사람 · 점수 · 근거 칩 · 오행 비교 · 해석 탭 · 올해 흐름 · 결과 공유
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Button, C, OH, Points } from '../components/ui';
 import {
   ELEMENTS, ELEMENT_HANJA, LABELS, RELATIONS, createMatchShare, fetchMe, loadMatch, personName, startGoogleLogin, stemInfo, track,
 } from '../lib/saju';
 import type { MatchResult, Me, SavedMatch } from '../lib/saju';
-import { Interpretation, ShareLink } from './result';
+import { Interpretation, ResultDisclosure, ShareLink } from './result';
 
 
 export default function MatchResultScreen() {
@@ -42,11 +42,18 @@ export default function MatchResultScreen() {
   );
 }
 
-/** 궁합 결과 본문 (내 결과 · 공유 링크 열람 공용). share: 왼쪽 열 끝, actions: 오른쪽 열 끝 */
+/** 궁합 결과 본문 (내 결과 · 공유 링크 열람 공용). */
 export function MatchBody({ result, names, share, actions }: { result: MatchResult; names: string[]; share?: ReactNode; actions: ReactNode }) {
-  const { width } = useWindowDimensions();
+  const [showChart, setShowChart] = useState(false);
   const charts = [result.a.chart, result.b.chart];
   const relation = RELATIONS.find(r => r.value === result.relation)?.label;
+  const summary = result.report.categories.find(c => c.category === 'MATCH_TOTAL')
+    ?.sections.find(s => s.section === 'SUMMARY')?.items[0]?.text;
+  const scoreSentence = `${result.match.score}점, ${LABELS[result.match.band]}입니다. `;
+  const summaryStart = summary?.indexOf(scoreSentence) ?? -1;
+  const overview = summaryStart < 0 ? summary : summary?.slice(summaryStart + scoreSentence.length);
+  const points = (['good', 'care'] as const)
+    .flatMap(tone => result.match.points.find(p => p.tone === tone) ?? []);
 
   const person = (i: number) => {
     const dm = stemInfo(charts[i].dm.stem);
@@ -62,8 +69,8 @@ export function MatchBody({ result, names, share, actions }: { result: MatchResu
     );
   };
 
-  const left = (
-    <>
+  return (
+    <ScrollView style={st.screen} contentContainerStyle={st.column}>
       <View style={st.card}>
         <View style={st.people}>
           {person(0)}
@@ -75,9 +82,12 @@ export function MatchBody({ result, names, share, actions }: { result: MatchResu
         </View>
         {/* 가운데 칸은 좁아 한글이 단어 중간에서 끊기므로 등급은 전체 폭으로 */}
         <Text style={st.band}>{LABELS[result.match.band]}</Text>
-        <Points points={result.match.points} />
+        {overview && <Text style={st.overview}>{overview}</Text>}
+        <Points points={points} />
       </View>
-
+      {share}
+      <Interpretation key={result.relation} report={result.report} hideMatchSummary={!!overview} />
+      <ResultDisclosure label="오행 비교 · 올해 흐름" open={showChart} onToggle={() => setShowChart(v => !v)}>
       <View style={st.card}>
         <Text style={st.sectionTitle}>오행 비교</Text>
         <View style={st.compareRow}>
@@ -114,30 +124,9 @@ export function MatchBody({ result, names, share, actions }: { result: MatchResu
           </View>
         ))}
       </View>
-      {share}
-    </>
-  );
-
-  const right = (
-    <>
-      <Interpretation key={`${result.relation}-${result.match.score}`} report={result.report} />
+      </ResultDisclosure>
       <Text style={st.disclaimer}>전통 명리 이론에 기반한 참고용 해석이며, 관계에 대한 판단은 두 사람의 몫입니다.</Text>
       {actions}
-    </>
-  );
-
-  if (width >= 1024) {
-    return (
-      <View style={[st.screen, st.wide]}>
-        <ScrollView style={st.wideLeft} contentContainerStyle={st.column}>{left}</ScrollView>
-        <ScrollView style={st.grow} contentContainerStyle={[st.column, st.wideRightColumn]}>{right}</ScrollView>
-      </View>
-    );
-  }
-  return (
-    <ScrollView style={st.screen} contentContainerStyle={[st.column, st.narrow]}>
-      {left}
-      {right}
     </ScrollView>
   );
 }
@@ -145,19 +134,27 @@ export function MatchBody({ result, names, share, actions }: { result: MatchResu
 /** 궁합 결과 공유 (웹). 로그인 후 링크를 만들고, 비회원이면 로그인으로 (결과는 이 기기에 남아 돌아오면 그대로) */
 function MatchShare({ saved, names }: { saved: SavedMatch; names: string[] }) {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
+  const [expanded, setExpanded] = useState(false);
   useEffect(() => {
     fetchMe().then(setMe);
   }, []);
   if (Platform.OS !== 'web' || me === undefined) return null;
 
   return (
-    <View style={st.card}>
-      <Text style={st.sectionTitle}>궁합 결과 공유</Text>
+    <View style={st.share}>
+      <View style={st.shareButton}>
+        <Button size="sm" variant="secondary" label={expanded ? '공유 닫기' : '궁합 결과 공유'} expanded={expanded} onPress={() => setExpanded(v => !v)} />
+      </View>
+      <View style={[st.card, !expanded && st.collapsed]}>
       {me ? (
         <ShareLink
           shareText={`${names[0]} · ${names[1]} 궁합 결과`}
-          caption="링크가 있는 사람은 로그인 없이 볼 수 있고, 30일 뒤 만료됩니다."
-          create={async hideBirth => `/m/${(await createMatchShare(saved.a, saved.b, saved.result.relation, hideBirth)).token}`}
+          sourceHidesBirth={saved.result.b.converted === null}
+          caption="링크가 있는 사람은 로그인 없이 볼 수 있어요."
+          create={async hideBirth => {
+            const share = await createMatchShare(saved.a, saved.b, saved.result.relation, hideBirth);
+            return { path: `/m/${share.token}`, expiresAt: share.expiresAt };
+          }}
         />
       ) : (
         <>
@@ -166,24 +163,24 @@ function MatchShare({ saved, names }: { saved: SavedMatch; names: string[] }) {
         </>
       )}
       <Text style={st.caption}>다른 사람의 생년월일시는 본인 동의를 받은 뒤 공유해 주세요.</Text>
+      </View>
     </View>
   );
 }
 
 const st = StyleSheet.create({
   screen: { flex: 1, backgroundColor: C.ground },
-  grow: { flex: 1 },
   empty: { alignItems: 'center', justifyContent: 'center', gap: 16, padding: 24 },
-  column: { padding: 20, gap: 16, paddingBottom: 48 },
-  narrow: { width: '100%', maxWidth: 640, alignSelf: 'center' },
-  wide: { flexDirection: 'row' },
-  wideLeft: { width: 460, flexGrow: 0, borderRightWidth: 1, borderRightColor: C.rule },
-  wideRightColumn: { maxWidth: 720 },
+  column: { width: '100%', maxWidth: 800, alignSelf: 'center', padding: 20, gap: 16, paddingBottom: 48 },
   card: { backgroundColor: C.surface, borderRadius: 12, padding: 16, gap: 12, borderWidth: 1, borderColor: C.rule },
   h2: { fontSize: 20, fontWeight: '700', color: C.ink },
   sectionTitle: { fontSize: 16, fontWeight: '700', color: C.ink },
   meta: { fontSize: 13, color: C.ink2, lineHeight: 19, fontVariant: ['tabular-nums'] },
   body: { fontSize: 15, color: C.ink, lineHeight: 22, flex: 1 },
+  overview: { fontSize: 15, color: C.ink, lineHeight: 23, textAlign: 'center' },
+  share: { gap: 8 },
+  shareButton: { alignSelf: 'flex-start' },
+  collapsed: { display: 'none' },
   muted: { color: C.ink3, fontWeight: '400' },
   caption: { fontSize: 12, color: C.ink2, lineHeight: 18 },
   disclaimer: { fontSize: 12, color: C.ink3, lineHeight: 18, textAlign: 'center', paddingHorizontal: 12 },

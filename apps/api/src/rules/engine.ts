@@ -112,6 +112,28 @@ export function buildReport(chart: any, rs: RuleSet, name?: string) {
   return selectRules(ctx, rs, CATEGORIES, chartKey(chart), fill);
 }
 
+/** 결과 화면용으로 점수 근거와 행동 조언을 붙인다. 룰 선택과 추적 결과는 그대로 둔다. */
+export function withTodayScoreReport(result: ReturnType<typeof buildReport>, chart: {
+  today: { date: string; points: { label: string; tone: 'good' | 'care'; detail: string; actions: [string, string] }[] };
+}) {
+  const todayCategory = result.categories.find(c => c.category === 'TODAY');
+  if (!todayCategory || !chart.today.points.length) return result;
+  const sections = todayCategory.sections.map(s => ({ ...s }));
+  const { points, date } = chart.today;
+
+  const advice = sections.find(s => s.section === 'ADVICE');
+  const factors = { section: 'SCORE_FACTORS', title: '오늘 점수의 근거', items: points.map(p => ({ title: p.label, text: p.detail })) };
+  if (advice?.items.length) {
+    sections.splice(sections.indexOf(advice), 0, factors);
+    const priority = points.find(p => p.tone === 'care') ?? points[0];
+    const action = priority.actions[fnv1a(date + priority.label) % priority.actions.length];
+    advice.items = [{ title: '오늘 해볼 일', text: `${action}.` }];
+  } else {
+    sections.push(factors);
+  }
+  return { ...result, categories: result.categories.map(c => c === todayCategory ? { ...c, sections } : c) };
+}
+
 /**
  * 궁합 리포트. ctx = { a, b, match, aName, bName }.
  * 템플릿은 "님"을 직접 쓰지 않는다: aName · bName이 이름이 있으면 "원준님", 없으면 "나" · "상대"이고 조사 필터가 받침에 맞춘다

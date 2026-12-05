@@ -1,7 +1,7 @@
 // SCR-RESULT-01 · 02 결과 (PRD §7.2): 요약 · 만세력 · 오행/십성 · 해석 탭 · 대운/세운
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Button, C, Chip, ErrorText, OH, Points } from '../components/ui';
 import {
@@ -9,13 +9,12 @@ import {
   saveProfile, seoulToday, startGoogleLogin, stemInfo, track, zodiac,
 } from '../lib/saju';
 import type { Me, Reading, Saved } from '../lib/saju';
+import { useTodayRefresh } from '../lib/useTodayRefresh';
 
 const COLUMNS = [['hour', '시주'], ['day', '일주'], ['month', '월주'], ['year', '연주']] as const; // 전통 표기: 오른쪽이 연주
 const GROUPS = ['BIGEOP', 'SIKSANG', 'JAESEONG', 'GWANSEONG', 'INSEONG'];
 const GROUP_TINTS = ['#1B1F24', '#4E5752', '#7C857F', '#A9B1AB', '#D3D9D3'];
 const LUCK_CARD_W = 92;
-
-const goToInput = () => (router.canGoBack() ? router.back() : router.replace('/input'));
 
 export type Claim = { result?: 'created' | 'existing' | 'full'; error?: string };
 
@@ -48,18 +47,21 @@ export default function ResultScreen() {
       setSaved(s);
       if (!s) return;
       track('result_view', { source: from === 'submit' || from === 'archive' ? from : 'recent' });
-      // 오늘의 운세는 날짜마다 달라지므로, 기기에 저장된 결과가 오늘 것이 아니면 조용히 다시 계산해 온다
-      if (s.reading.chart.today?.date !== seoulToday()) {
-        requestReading(s.profile, s.options)
-          .then(reading => {
-            const next = { ...s, reading };
-            setSaved(next);
-            saveLast(next);
-          })
-          .catch(() => {});
-      }
     })();
   }, []);
+
+  const refresh = useCallback(async (signal: AbortSignal) => {
+    if (!saved) return '';
+    const reading = await requestReading(saved.profile, saved.options, signal);
+    const date = reading.chart.today?.date;
+    if (!signal.aborted && date === seoulToday()) {
+      const next = { ...saved, reading };
+      setSaved(next);
+      void saveLast(next).catch(() => {});
+    }
+    return date;
+  }, [saved]);
+  const todayRefreshFailed = useTodayRefresh(saved?.reading.chart.today?.date, refresh, !!saved);
 
   if (saved === undefined) return <View style={st.screen} />;
   if (!saved) {
@@ -72,28 +74,38 @@ export default function ResultScreen() {
     );
   }
 
-  return <ResultBody saved={saved} claim={claim} />;
+  return <ResultBody saved={saved} claim={claim} todayRefreshFailed={todayRefreshFailed} />;
 }
 
 /** 결과 화면 본문. shared = 공유 링크로 연 남의 결과 (수정 · 저장 · 공유 없음, 내 사주 보기로 유도) */
-export function ResultBody({ saved, shared = false, claim = {}, onMatch }: { saved: Saved; shared?: boolean; claim?: Claim; onMatch?: () => void }) {
-  const { width } = useWindowDimensions();
+export function ResultBody({ saved, shared = false, claim = {}, onMatch, todayRefreshFailed = false }: {
+  saved: Saved; shared?: boolean; claim?: Claim; onMatch?: () => void; todayRefreshFailed?: boolean;
+}) {
   const { chart, report } = saved.reading;
-  const left = (
-    <>
+  const [showDetails, setShowDetails] = useState(false);
+  const [showChart, setShowChart] = useState(false);
+  const [showLuck, setShowLuck] = useState(false);
+  const advice = typeof chart.today?.score === 'number'
+    ? report.categories.find(c => c.category === 'TODAY')?.sections.find(s => s.section === 'ADVICE')?.items[0]?.text
+    : undefined;
+
+  return (
+    <ScrollView style={st.screen} contentContainerStyle={[st.column, st.narrow]}>
       <Header saved={saved} shared={shared} />
-      <TodayCard chart={chart} />
-      <Summary reading={saved.reading} />
+      <TodayCard chart={chart} advice={advice?.split(/(?<=[.!?])\s/)[0]} refreshFailed={todayRefreshFailed} />
       {!shared && <SaveToArchive saved={saved} claim={claim} />}
-      <ChartTable saved={saved} />
-      <OhaengBars chart={chart} />
-      <TenGodBar chart={chart} />
-    </>
-  );
-  const right = (
-    <>
-      <Interpretation key={chart.today?.date ?? 'initial'} report={report} />
-      <Luck chart={chart} />
+      <ResultDisclosure label="상세 풀이" open={showDetails} onToggle={() => setShowDetails(v => !v)}>
+        <Interpretation report={report} hideTodayAdvice={!!advice} />
+      </ResultDisclosure>
+      <ResultDisclosure label="만세력 · 오행 · 십성" open={showChart} onToggle={() => setShowChart(v => !v)}>
+        <Summary reading={saved.reading} />
+        <ChartTable saved={saved} />
+        <OhaengBars chart={chart} />
+        <TenGodBar chart={chart} />
+      </ResultDisclosure>
+      <ResultDisclosure label="대운 · 세운" open={showLuck} onToggle={() => setShowLuck(v => !v)}>
+        <Luck chart={chart} />
+      </ResultDisclosure>
       <Text style={st.disclaimer}>전통 명리 이론에 기반한 참고용 해석이며, 의학·법률·투자 판단의 근거가 아닙니다.</Text>
       {shared
         ? (
@@ -112,25 +124,23 @@ export function ResultBody({ saved, shared = false, claim = {}, onMatch }: { sav
                 router.push('/match');
               }}
             />
-            <Button variant="secondary" label="다른 사주 입력하기" onPress={goToInput} />
+            <Button variant="secondary" label="다른 사주 입력하기" onPress={() => router.push('/input')} />
           </>
         )}
-    </>
-  );
-
-  if (width >= 1024) {
-    return (
-      <View style={[st.screen, st.wide]}>
-        <ScrollView style={st.wideLeft} contentContainerStyle={st.column}>{left}</ScrollView>
-        <ScrollView style={st.grow} contentContainerStyle={[st.column, st.wideRightColumn]}>{right}</ScrollView>
-      </View>
-    );
-  }
-  return (
-    <ScrollView style={st.screen} contentContainerStyle={[st.column, st.narrow]}>
-      {left}
-      {right}
     </ScrollView>
+  );
+}
+
+export function ResultDisclosure({ label, open, onToggle, children }: { label: string; open: boolean; onToggle: () => void; children: ReactNode }) {
+  return (
+    <View style={st.disclosureGroup}>
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} accessibilityLabel={label} onPress={onToggle}
+        style={({ pressed }) => [st.card, st.disclosure, pressed && st.pressed]}>
+        <Text style={st.sectionTitle}>{label}</Text>
+        <Text accessible={false} style={st.meta}>{open ? '−' : '+'}</Text>
+      </Pressable>
+      {open && children}
+    </View>
   );
 }
 
@@ -139,6 +149,7 @@ export function ResultBody({ saved, shared = false, claim = {}, onMatch }: { sav
  * 로그인 도중 브라우저가 바뀌어도(카카오톡 → Chrome) 다시 입력하지 않게 하려는 것 (ResultScreen이 가져온 결과를 claim으로 넘김)
  */
 function SaveToArchive({ saved, claim }: { saved: Saved; claim: Claim }) {
+  const [showShare, setShowShare] = useState(false);
   const [status, setStatus] = useState<'idle' | 'saving' | 'created' | 'existing'>(
     claim.result === 'created' ? 'created' : claim.result === 'existing' ? 'existing' : 'idle',
   );
@@ -190,58 +201,64 @@ function SaveToArchive({ saved, claim }: { saved: Saved; claim: Claim }) {
   if (Platform.OS !== 'web') return null;
   const done = status === 'created' || status === 'existing';
   return (
-    <View style={st.card}>
-      <View style={st.saveRow}>
-        <Text style={[st.sectionTitle, st.grow]}>보관함 · 공유</Text>
-        {done ? (
+    <View style={st.disclosureGroup}>
+      <View style={st.toolbar}>
+        {me === undefined ? (
+          <Button size="sm" variant="secondary" label="보관함" loading loadingLabel="확인 중…" onPress={run} />
+        ) : done ? (
           <Button size="sm" variant="secondary" label="보관함 보기" onPress={() => router.push('/archive')} />
         ) : guest ? (
-          <Button size="sm" label="Google 로그인하고 저장" onPress={loginAndSave} loading={status === 'saving'} loadingLabel="로그인으로 이동 중…" />
+          <Button size="sm" variant="secondary" label="Google 로그인하고 저장" onPress={loginAndSave} loading={status === 'saving'} loadingLabel="로그인으로 이동 중…" />
         ) : (
-          <Button size="sm" label="보관함에 저장" onPress={run} loading={status === 'saving'} loadingLabel="저장 중…" />
+          <Button size="sm" variant="secondary" label="보관함에 저장" onPress={run} loading={status === 'saving'} loadingLabel="저장 중…" />
         )}
+        {me && <Button size="sm" variant="secondary" label={showShare ? '공유 닫기' : '공유'} expanded={showShare} onPress={() => setShowShare(v => !v)} />}
       </View>
-      <Text style={st.meta} accessibilityLiveRegion="polite">
-        {status === 'created' ? '보관함에 저장했습니다.'
-          : status === 'existing' ? '이미 보관함에 있는 사주입니다.'
-          : guest ? '보관함 저장과 링크 공유는 Google 로그인 후 쓸 수 있어요. 로그인하면 이 결과가 바로 저장됩니다.'
-          : '저장해 두면 로그인한 어느 기기에서든 다시 볼 수 있어요.'}
-      </Text>
+      {done && (
+        <Text style={st.meta} accessibilityLiveRegion="polite">
+          {status === 'created' ? '보관함에 저장했습니다.' : '이미 보관함에 있는 사주입니다.'}
+        </Text>
+      )}
       <ErrorText>{error}</ErrorText>
-      {me && (
+      {me && <View style={[st.card, !showShare && st.collapsed]}>
         <ShareLink
           shareText={`${saved.profile.name ? `${saved.profile.name}님의 ` : ''}사주 풀이`}
-          caption="링크가 있는 사람은 로그인 없이 볼 수 있고, 30일 뒤 만료됩니다. 사주를 보관함에서 지우면 링크도 사라집니다."
+          caption="링크가 있는 사람은 로그인 없이 볼 수 있어요. 보관함에서 이 사주를 지우면 링크도 사라집니다."
           // 사주 공유 링크는 보관함 사주로 만들므로 아직 저장 전이면 함께 저장된다
           create={async hideBirth => {
             const { profile } = await saveProfile(saved.profile, saved.options);
-            return `/s/${(await createShare(profile.profileId, hideBirth)).token}`;
+            const share = await createShare(profile.profileId, hideBirth);
+            return { path: `/s/${share.token}`, expiresAt: share.expiresAt };
           }}
         />
-      )}
-      <Text style={st.caption}>다른 사람의 생년월일시는 본인 동의를 받은 뒤 저장 · 공유해 주세요.</Text>
+        <Text style={st.caption}>다른 사람의 생년월일시는 본인 동의를 받은 뒤 공유해 주세요.</Text>
+      </View>}
     </View>
   );
 }
 
-/** 공유 링크 카드 (웹, 로그인 후 · 사주와 궁합 공용). create: 가림 여부로 링크를 만들고 사이트 안 경로(/s/… · /m/…)를 돌려준다 */
-export function ShareLink({ create: makeLink, shareText, caption }: {
-  create: (hideBirth: boolean) => Promise<string>;
+/** 공유 링크 카드 (웹, 로그인 후 · 사주와 궁합 공용) */
+export function ShareLink({ create: makeLink, shareText, caption, sourceHidesBirth = false }: {
+  create: (hideBirth: boolean) => Promise<{ path: string; expiresAt: string }>;
   shareText: string;
   caption: string;
+  sourceHidesBirth?: boolean;
 }) {
   const [hideBirth, setHideBirth] = useState(true);
-  const [link, setLink] = useState<{ url: string; hideBirth: boolean }>();
+  const [link, setLink] = useState<{ url: string; hideBirth: boolean; expiresAt: string }>();
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string>();
   const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function'; // 휴대폰 공유 창 (카카오톡 등)
+  const expiryLabel = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', dateStyle: 'long' })
+    .format(link ? new Date(link.expiresAt) : Date.now() + 30 * 86_400_000);
 
   const create = async () => {
     setBusy(true);
     setError(undefined);
     try {
-      setLink({ url: `${window.location.origin}${await makeLink(hideBirth)}`, hideBirth });
+      const { path, expiresAt } = await makeLink(hideBirth);
+      setLink({ url: `${window.location.origin}${path}`, hideBirth, expiresAt });
       setCopied(false);
     } catch (e) {
       setError(errorMessage(e instanceof ReadingError ? e.errors[0]?.code : 'SERVER_ERROR'));
@@ -273,13 +290,20 @@ export function ShareLink({ create: makeLink, shareText, caption }: {
       <View style={st.saveRow}>
         <Text style={[st.itemTitle, st.grow]}>링크 공유</Text>
         <Pressable
-          onPress={() => { setHideBirth(h => !h); setLink(undefined); }}
-          accessibilityRole="checkbox" accessibilityLabel="생년월일시 가리기" aria-checked={hideBirth} hitSlop={8} style={st.check}
+          onPress={() => { setHideBirth(h => !h); setLink(undefined); setError(undefined); }}
+          disabled={busy} accessibilityState={{ checked: hideBirth, disabled: busy }}
+          accessibilityRole="checkbox" accessibilityLabel="생년월일시 가리기" hitSlop={8} style={st.check}
         >
           <View style={[st.box, hideBirth && st.boxOn]}>{hideBirth ? <Text style={st.boxMark}>✓</Text> : null}</View>
           <Text style={st.checkText}>생년월일시 가리기</Text>
         </Pressable>
       </View>
+      <Text style={st.caption}>
+        {hideBirth ? '받는 사람에게 풀이만 공개되고 생년월일시는 가려져요.'
+          : sourceHidesBirth ? '풀이와 내 생년월일시는 공개되고, 상대의 생년월일시는 가려져요.'
+          : '받는 사람에게 풀이와 생년월일시가 공개돼요.'}
+      </Text>
+      <Text style={st.caption}>{link ? '만료일' : '만료 예정일'} {expiryLabel}</Text>
       {link ? (
         <>
           <Text selectable style={st.shareUrl}>{link.url}</Text>
@@ -318,7 +342,7 @@ function Header({ saved, shared }: { saved: Saved; shared: boolean }) {
         )}
       </View>
       {!shared && (
-        <Pressable onPress={goToInput} accessibilityRole="button" hitSlop={10}>
+        <Pressable onPress={() => router.push('/input?edit=last')} accessibilityRole="button" hitSlop={10}>
           <Text style={st.link}>수정</Text>
         </Pressable>
       )}
@@ -329,22 +353,32 @@ function Header({ saved, shared }: { saved: Saved; shared: boolean }) {
 const WEEKDAY = ['일', '월', '화', '수', '목', '금', '토'];
 
 /** 맨 위 오늘의 운세 점수. 보관함에 저장해 둔 옛 결과에는 점수가 없어 그때는 보이지 않는다 */
-function TodayCard({ chart }: { chart: any }) {
+function TodayCard({ chart, advice, refreshFailed }: { chart: any; advice?: string; refreshFailed: boolean }) {
   const today = chart.today;
-  if (typeof today?.score !== 'number') return null;
+  if (typeof today?.score !== 'number') {
+    return refreshFailed ? <View style={st.card}><Text style={st.meta} accessibilityLiveRegion="polite">오늘 운세를 불러오지 못했어요.</Text></View> : null;
+  }
   const [y, m, d] = today.date.split('-').map(Number);
-  const label = `${m}월 ${d}일 (${WEEKDAY[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]}) · ${today.ganjiKo}일`;
+  const dateLabel = `${m}월 ${d}일 (${WEEKDAY[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]})`;
+  const label = `${dateLabel} · ${today.ganjiKo}일`;
+  const title = today.date === seoulToday() ? '오늘의 운세' : '지난 운세';
+  const points: { label: string; tone: 'good' | 'care' }[] = today.points?.slice(0, 2) ?? [];
   return (
-    <View style={st.card}>
-      <View style={st.todayRow} accessible accessibilityLabel={`오늘의 운세 ${today.score}점, ${LABELS[today.band]}, ${label}`}>
+    <View style={[st.card, st.todayCard]}>
+      <View style={st.todayRow} accessible accessibilityLabel={`${title} ${today.score}점, ${LABELS[today.band]}, ${label}`}>
         <Text style={st.todayScore}>{today.score}<Text style={st.todayUnit}>점</Text></Text>
         <View style={[st.grow, { gap: 2 }]}>
-          <Text style={st.eyebrow}>오늘의 운세</Text>
+          <Text style={st.eyebrow}>{title}</Text>
           <Text style={st.h3}>{LABELS[today.band]}</Text>
           <Text style={st.meta}>{label}</Text>
         </View>
       </View>
-      <Points points={today.points} />
+      <Points points={points} />
+      {advice && <View style={st.todayAdvice}>
+        <Text style={st.eyebrow}>{today.date === seoulToday() ? '오늘 해볼 일' : '이날의 조언'}</Text>
+        <Text style={st.body}>{advice}</Text>
+      </View>}
+      {refreshFailed && <Text style={st.meta} accessibilityLiveRegion="polite">오늘 운세를 불러오지 못했어요.</Text>}
     </View>
   );
 }
@@ -361,7 +395,7 @@ function Summary({ reading }: { reading: Reading }) {
           <Text maxFontSizeMultiplier={1.3} style={[st.bigHanja, { color: oh.fg }]}>{dm.hanja}</Text>
         </View>
         <View style={[st.grow, { gap: 4 }]}>
-          <Text style={st.eyebrow}>{chart.dm.nameKo} 일간</Text>
+          {headline?.title && <Text style={st.eyebrow}>{chart.dm.nameKo} 일간</Text>}
           <Text style={st.h2}>{headline?.title ?? `${chart.dm.nameKo} 일간`}</Text>
         </View>
       </View>
@@ -474,7 +508,9 @@ function TenGodBar({ chart }: { chart: any }) {
   );
 }
 
-export function Interpretation({ report }: { report: Reading['report'] }) {
+export function Interpretation({ report, hideTodayAdvice = false, hideMatchSummary = false }: {
+  report: Reading['report']; hideTodayAdvice?: boolean; hideMatchSummary?: boolean;
+}) {
   const [tab, setTab] = useState(report.categories[0].category);
   const category = report.categories.find(c => c.category === tab)!;
   return (
@@ -489,12 +525,17 @@ export function Interpretation({ report }: { report: Reading['report'] }) {
           );
         })}
       </ScrollRow>
-      {category.sections.map(section => (
+      {category.sections.filter(section =>
+        !(hideTodayAdvice && tab === 'TODAY' && section.section === 'ADVICE')
+        && !(hideMatchSummary && tab === 'MATCH_TOTAL' && section.section === 'SUMMARY'),
+      ).map(section => (
         <View key={section.section} style={[st.section, section.section === 'ADVICE' && st.advice]}>
           {section.section !== 'SUMMARY' && <Text style={st.eyebrow}>{section.title}</Text>}
           {section.items.map((item, i) => (
             <View key={i} style={{ gap: 4 }}>
-              <Text style={section.section === 'SUMMARY' ? st.h3 : st.itemTitle}>{item.title}</Text>
+              {(section.section === 'SUMMARY' || item.title !== section.title) && (
+                <Text style={section.section === 'SUMMARY' ? st.h3 : st.itemTitle}>{item.title}</Text>
+              )}
               <Text style={st.body}>{item.text}</Text>
             </View>
           ))}
@@ -618,11 +659,14 @@ const st = StyleSheet.create({
   hidden: { opacity: 0 },
   empty: { alignItems: 'center', justifyContent: 'center', gap: 16, padding: 24 },
   column: { padding: 20, gap: 16, paddingBottom: 48 },
-  narrow: { width: '100%', maxWidth: 640, alignSelf: 'center' },
-  wide: { flexDirection: 'row' },
-  wideLeft: { width: 460, flexGrow: 0, borderRightWidth: 1, borderRightColor: C.rule },
-  wideRightColumn: { maxWidth: 720 },
+  narrow: { width: '100%', maxWidth: 800, alignSelf: 'center' },
   card: { backgroundColor: C.surface, borderRadius: 12, padding: 16, gap: 12, borderWidth: 1, borderColor: C.rule },
+  todayCard: { backgroundColor: '#FAF8F2', borderColor: '#DCD2BD' },
+  todayAdvice: { borderTopWidth: 1, borderTopColor: '#DCD2BD', paddingTop: 10, gap: 4 },
+  toolbar: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  disclosureGroup: { gap: 8 },
+  disclosure: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  collapsed: { display: 'none' },
   header: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingHorizontal: 4 },
   name: { fontSize: 20, fontWeight: '700', color: C.ink },
   meta: { fontSize: 13, color: C.ink2, lineHeight: 19, fontVariant: ['tabular-nums'] },
@@ -653,11 +697,11 @@ const st = StyleSheet.create({
   tRow: { flexDirection: 'row', alignItems: 'center', minHeight: 30 },
   tRowTall: { minHeight: 70 },
   tLabel: { width: 48, fontSize: 12, color: C.ink2 },
-  tCell: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  tCell: { flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'center' },
   tHead: { textAlign: 'center', fontSize: 13, fontWeight: '600', color: C.ink },
   tText: { fontSize: 13, color: C.ink, textAlign: 'center' },
-  cell: { width: 56, height: 56, borderRadius: 8, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  dayMaster: { borderWidth: 2, borderColor: C.ink, borderRadius: 10, padding: 2 },
+  cell: { width: '100%', maxWidth: 56, height: 56, borderRadius: 8, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  dayMaster: { width: '100%', maxWidth: 64, borderWidth: 2, borderColor: C.ink, borderRadius: 10, padding: 2 },
   cellYinYang: { position: 'absolute', top: 2, right: 5, fontSize: 10, fontWeight: '700' },
   cellHanja: { fontSize: 24, lineHeight: 28, fontWeight: '600' },
   cellKo: { fontSize: 11, lineHeight: 13 },

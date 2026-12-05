@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { Stack, router } from 'expo-router';
+import { Stack, router, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { C } from '../components/ui';
 import { clearLast, fetchMe, inAppBrowser, logout, openInExternalBrowser, startGoogleLogin } from '../lib/saju';
@@ -15,13 +15,14 @@ if (Platform.OS === 'web' && inAppBrowser()) openInExternalBrowser(window.locati
 
 /** 헤더 오른쪽: 로그인 전 "Google로 로그인", 로그인 후 "보관함 · 로그아웃" (웹만) */
 function Account() {
+  const pathname = usePathname();
   const [me, setMe] = useState<Me | null | undefined>(undefined);
   useEffect(() => {
     fetchMe().then(setMe);
   }, []);
 
   if (Platform.OS !== 'web' || me === undefined) return null;
-  const matchButton = (
+  const matchButton = pathname !== '/match' && (
     <Pressable accessibilityRole="button" accessibilityLabel="궁합 보기" hitSlop={8} style={s.button} onPress={() => router.push('/match')}>
       <Text style={s.text}>궁합</Text>
     </Pressable>
@@ -30,12 +31,12 @@ function Account() {
     return (
       <View style={s.row}>
         {matchButton}
-        <Pressable
+        {pathname !== '/archive' && <Pressable
           accessibilityRole="button" accessibilityLabel="Google로 로그인" hitSlop={8} style={s.button}
           onPress={() => startGoogleLogin(window.location.pathname + window.location.search)}
         >
           <Text style={s.text}>Google로 로그인</Text>
-        </Pressable>
+        </Pressable>}
       </View>
     );
   }

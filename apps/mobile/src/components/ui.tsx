@@ -70,13 +70,14 @@ export function Segmented<T extends string>({ label, options, value, onChange }:
   );
 }
 
-export function Button({ label, onPress, disabled, loading, loadingLabel = '처리 중…', variant = 'primary', size = 'md' }: {
+export function Button({ label, onPress, disabled, loading, loadingLabel = '처리 중…', variant = 'primary', size = 'md', expanded }: {
   label: string;
   onPress: () => void;
   disabled?: boolean;
   loading?: boolean;
   loadingLabel?: string;
   variant?: 'primary' | 'secondary';
+  expanded?: boolean;
   size?: 'md' | 'sm'; // sm: 카드 안 보조 버튼. 보이는 높이는 38이지만 hitSlop으로 터치 영역 44 이상 유지
 }) {
   const primary = variant === 'primary';
@@ -88,7 +89,7 @@ export function Button({ label, onPress, disabled, loading, loadingLabel = '처�
       hitSlop={small ? 6 : undefined}
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ disabled: !!(disabled || loading), busy: !!loading }}
+      accessibilityState={{ disabled: !!(disabled || loading), busy: !!loading, expanded }}
       style={({ pressed }) => [s.button, small && s.buttonSm, primary ? s.primary : s.secondary, disabled && s.buttonDisabled, pressed && s.pressed]}
     >
       <Text style={[s.buttonText, small && s.buttonTextSm, { color: primary ? C.surface : C.ink }]}>{loading ? loadingLabel : label}</Text>
@@ -112,16 +113,18 @@ export const Chip = ({ label }: { label: string }) => (
   </View>
 );
 
-export function Sheet({ visible, title, onClose, children }: { visible: boolean; title: string; onClose: () => void; children: ReactNode }) {
+export function Sheet({ visible, title, onClose, children, closeLabel = '닫기' }: {
+  visible: boolean; title: string; onClose: () => void; children: ReactNode; closeLabel?: string;
+}) {
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={s.sheetWrap}>
-        <Pressable style={s.backdrop} onPress={onClose} accessibilityLabel="닫기" />
+        <Pressable style={s.backdrop} onPress={onClose} accessible={false} focusable={false} importantForAccessibility="no" />
         <View style={s.sheet}>
           <View style={s.sheetHead}>
             <Text style={s.sheetTitle}>{title}</Text>
-            <Pressable onPress={onClose} accessibilityRole="button" hitSlop={12}>
-              <Text style={s.sheetClose}>닫기</Text>
+            <Pressable onPress={onClose} accessibilityRole="button" style={s.sheetCloseButton}>
+              <Text style={s.sheetClose}>{closeLabel}</Text>
             </Pressable>
           </View>
           {children}
@@ -160,6 +163,7 @@ const s = StyleSheet.create({
     gap: 12, width: '100%', maxWidth: 560, alignSelf: 'center', maxHeight: '85%',
   },
   sheetHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  sheetCloseButton: { minWidth: 44, minHeight: 44, justifyContent: 'center', alignItems: 'center' },
   sheetTitle: { fontSize: 18, fontWeight: '700', color: C.ink },
   sheetClose: { fontSize: 15, color: C.ink2 },
 });
