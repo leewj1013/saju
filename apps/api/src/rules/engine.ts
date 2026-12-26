@@ -125,7 +125,7 @@ export function withTodayScoreReport(result: ReturnType<typeof buildReport>, cha
   const factors = { section: 'SCORE_FACTORS', title: '오늘 점수의 근거', items: points.map(p => ({ title: p.label, text: p.detail })) };
   if (advice?.items.length) {
     sections.splice(sections.indexOf(advice), 0, factors);
-    const priority = points.find(p => p.tone === 'care') ?? points[0];
+    const priority = points[0]; // 종합 점수의 방향을 설명하는 첫 근거
     const action = priority.actions[fnv1a(date + priority.label) % priority.actions.length];
     advice.items = [{ title: '오늘 해볼 일', text: `${action}.` }];
   } else {

@@ -141,3 +141,34 @@ test('오늘의 운세 점수: 45~95, 충은 깎고 합은 올리며 같은 날�
     assert.ok(['TODAY_GREAT', 'TODAY_GOOD', 'TODAY_FAIR', 'TODAY_CARE'].includes(t.band));
   }
 });
+
+test('오늘 점수 분포와 전날 비교: 120개 원국 × 60일', () => {
+  let same = 0;
+  for (let i = 0; i < 120; i++) {
+    const birthDate = new Date(Date.UTC(1980, 0, 1 + 119 * i)).toISOString().slice(0, 10);
+    const scores = new Set<number>();
+    let previous: number | undefined;
+    for (let day = 1; day <= 61; day++) {
+      const { today } = calculate({ ...BASE, birthDate }, OPTS, Date.UTC(2026, 0, day, 3)).chart;
+      if (previous !== undefined) {
+        assert.equal(today.change, today.score - previous);
+        if (today.score === previous) same++;
+      }
+      if (day <= 60) scores.add(today.score);
+      for (const value of [today.score, ...Object.values(today.areas)]) {
+        assert.ok(Number.isInteger(value) && value >= 45 && value <= 95);
+      }
+      assert.equal(today.points[0].tone, today.score >= 70 ? 'good' : 'care');
+      previous = today.score;
+    }
+    assert.ok(scores.size >= 25, birthDate);
+  }
+  assert.ok(same / (120 * 60) <= 0.1);
+});
+
+test('입춘 당일에도 서울 날짜 안에서 점수와 근거가 고정된다', () => {
+  const at = (time: number) => calculate({ ...BASE, gender: 'F', birthTime: null }, OPTS, time).chart.today;
+  const start = Math.floor((ipchun(2026)[0] + 9 * 3600000) / 86400000) * 86400000 - 9 * 3600000;
+  assert.deepEqual(at(start), at(start + 86400000 - 1));
+  assert.equal(at(start).change, at(start).score - at(start - 1).score);
+});

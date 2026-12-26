@@ -53,6 +53,7 @@ export default function ResultScreen() {
   const refresh = useCallback(async (signal: AbortSignal) => {
     if (!saved) return '';
     const reading = await requestReading(saved.profile, saved.options, signal);
+    if (!reading.chart.today?.areas) return '';
     const date = reading.chart.today?.date;
     if (!signal.aborted && date === seoulToday()) {
       const next = { ...saved, reading };
@@ -61,7 +62,9 @@ export default function ResultScreen() {
     }
     return date;
   }, [saved]);
-  const todayRefreshFailed = useTodayRefresh(saved?.reading.chart.today?.date, refresh, !!saved);
+  // 업데이트 전에 저장한 같은 날짜의 결과도 새 점수로 한 번 갱신한다.
+  const cached = saved?.reading.chart.today;
+  const todayRefreshFailed = useTodayRefresh(cached?.areas ? cached.date : undefined, refresh, !!saved);
 
   if (saved === undefined) return <View style={st.screen} />;
   if (!saved) {
@@ -362,17 +365,29 @@ function TodayCard({ chart, advice, refreshFailed }: { chart: any; advice?: stri
   const dateLabel = `${m}월 ${d}일 (${WEEKDAY[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]})`;
   const label = `${dateLabel} · ${today.ganjiKo}일`;
   const title = today.date === seoulToday() ? '오늘의 운세' : '지난 운세';
+  const change = typeof today.change !== 'number' ? '' : today.change === 0 ? '전날과 동일'
+    : `전날보다 ${Math.abs(today.change)}점 ${today.change > 0 ? '상승' : '하락'}`;
+  const areas = [['wealth', '재물'], ['love', '애정'], ['work', '직장'], ['health', '건강'], ['social', '대인']] as const;
   const points: { label: string; tone: 'good' | 'care' }[] = today.points?.slice(0, 2) ?? [];
   return (
     <View style={[st.card, st.todayCard]}>
-      <View style={st.todayRow} accessible accessibilityLabel={`${title} ${today.score}점, ${LABELS[today.band]}, ${label}`}>
+      <View style={st.todayRow} accessible accessibilityLabel={`${title} ${today.score}점, ${change}, ${LABELS[today.band]}, ${label}`}>
         <Text style={st.todayScore}>{today.score}<Text style={st.todayUnit}>점</Text></Text>
         <View style={[st.grow, { gap: 2 }]}>
           <Text style={st.eyebrow}>{title}</Text>
           <Text style={st.h3}>{LABELS[today.band]}</Text>
           <Text style={st.meta}>{label}</Text>
+          {!!change && <Text style={st.meta}>{change}</Text>}
         </View>
       </View>
+      {today.areas && <View style={st.areaRow}>
+        {areas.map(([key, name]) => (
+          <View key={key} style={st.area} accessible accessibilityLabel={`${name}운 ${today.areas[key]}점`}>
+            <Text style={st.meta}>{name}</Text>
+            <Text style={st.areaValue}>{today.areas[key]}</Text>
+          </View>
+        ))}
+      </View>}
       <Points points={points} />
       {advice && <View style={st.todayAdvice}>
         <Text style={st.eyebrow}>{today.date === seoulToday() ? '오늘 해볼 일' : '이날의 조언'}</Text>
@@ -662,6 +677,9 @@ const st = StyleSheet.create({
   narrow: { width: '100%', maxWidth: 800, alignSelf: 'center' },
   card: { backgroundColor: C.surface, borderRadius: 12, padding: 16, gap: 12, borderWidth: 1, borderColor: C.rule },
   todayCard: { backgroundColor: '#FAF8F2', borderColor: '#DCD2BD' },
+  areaRow: { flexDirection: 'row', flexWrap: 'wrap', borderTopWidth: 1, borderTopColor: '#DCD2BD', paddingTop: 10, rowGap: 8 },
+  area: { flexGrow: 1, flexBasis: 40, alignItems: 'center', gap: 2 },
+  areaValue: { color: C.ink, fontSize: 17, fontWeight: '600', fontVariant: ['tabular-nums'] },
   todayAdvice: { borderTopWidth: 1, borderTopColor: '#DCD2BD', paddingTop: 10, gap: 4 },
   toolbar: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   disclosureGroup: { gap: 8 },
