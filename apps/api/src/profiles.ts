@@ -123,7 +123,7 @@ export function registerProfiles(app: FastifyInstance, deps: {
       tag: row.tag,
       isPrimary: row.is_primary === 1,
       createdAt: row.created_at,
-      dayPillar: LABELS[chart.pillars.day.stem] + LABELS[chart.pillars.day.branch],
+      dayPillar: LABELS[chart.pillars.day!.stem] + LABELS[chart.pillars.day!.branch],
       currentDaewoon: chart.daewoon.current?.ganjiKo ?? null,
       thisYearSeun: chart.seun.ganjiKo,
     };
@@ -264,6 +264,16 @@ export function registerProfiles(app: FastifyInstance, deps: {
     if (!userId) return error(reply, 401, 'UNAUTHORIZED');
     const { changes } = db.prepare('DELETE FROM saju_profile WHERE profile_id = ? AND user_id = ?').run((req.params as { id: string }).id, userId);
     return changes ? reply.code(204).send() : error(reply, 404, 'NOT_FOUND');
+  });
+
+  app.delete('/v1/my-shares', async (req, reply) => {
+    const userId = userIdOf(req);
+    if (!userId) return error(reply, 401, 'UNAUTHORIZED');
+    transaction(db, () => {
+      db.prepare('DELETE FROM share_link WHERE profile_id IN (SELECT profile_id FROM saju_profile WHERE user_id = ?)').run(userId);
+      db.prepare('DELETE FROM match_share WHERE user_id = ?').run(userId);
+    });
+    return reply.code(204).send();
   });
 
   // 공유 링크 (PRD §7.3): 회원이 자기 보관함 사주로 만든다. 누를 때마다 새 링크 (30일 뒤 만료)

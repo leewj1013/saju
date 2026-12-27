@@ -96,7 +96,7 @@ export function scoreDay(d: Day) {
   const first = factors.find(f => (f.delta > 0) === (score >= 70)) ?? factors[0];
   const second = factors.find(f => f !== first && (f.label === '일지와 합' || f.label === '일지와 충'))
     ?? factors.find(f => f !== first);
-  const points = [first, second].filter(Boolean).map(f => ({
+  const points = [first, second].filter(f => f !== undefined).map(f => ({
     label: f.label, tone: f.delta > 0 ? 'good' as const : 'care' as const, detail: f.detail, actions: f.actions,
   }));
   return { score, band, points, areas };

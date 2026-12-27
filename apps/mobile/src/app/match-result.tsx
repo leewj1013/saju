@@ -5,7 +5,7 @@ import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Button, C, OH, Points } from '../components/ui';
 import {
-  ELEMENTS, ELEMENT_HANJA, LABELS, RELATIONS, createMatchShare, fetchMe, loadMatch, personName, startGoogleLogin, stemInfo, track,
+  ELEMENTS, ELEMENT_HANJA, LABELS, RELATIONS, createMatchShare, features, fetchMe, loadMatch, personName, startGoogleLogin, stemInfo, track,
 } from '../lib/saju';
 import type { MatchResult, Me, SavedMatch } from '../lib/saju';
 import { Interpretation, ResultDisclosure, ShareLink } from './result';
@@ -136,7 +136,7 @@ function MatchShare({ saved, names }: { saved: SavedMatch; names: string[] }) {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
   const [expanded, setExpanded] = useState(false);
   useEffect(() => {
-    fetchMe().then(setMe);
+    features().then(f => { if (f.archive) fetchMe().then(setMe); }).catch(() => {});
   }, []);
   if (Platform.OS !== 'web' || me === undefined) return null;
 

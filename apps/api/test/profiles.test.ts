@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { buildServer, redactUrl } from '../src/server.ts';
-import { openDb } from '../src/db.ts';
+import { openDb, pruneExpired } from '../src/db.ts';
 import { loadRuleSet } from '../src/rules/authoring.ts';
 import { SESSION_COOKIE } from '../src/auth.ts';
 import { profileKeys, seal, unseal } from '../src/profiles.ts';
@@ -323,4 +323,32 @@ test('암호화: 원래 값으로 복호화되고, 변조 · 다른 키 · 잘�
   assert.throws(() => unseal(keys.enc, tampered));
   assert.throws(() => unseal(profileKeys(crypto.randomBytes(32).toString('base64url')).enc, blob));
   assert.throws(() => profileKeys('too-short'), /DATA_ENCRYPTION_KEY/);
+});
+
+test('공유 취소는 본인만, 만료 정리는 만료 시각부터 적용', async () => {
+  const { app, db, loginAs } = setup();
+  const a = loginAs('a'), b = loginAs('b');
+  for (const headers of [a, b]) {
+    const saved = await app.inject({ method: 'POST', url: '/v1/profiles', payload: body(), headers });
+    const id = saved.json().profile.profileId;
+    const share = await app.inject({ method: 'POST', url: '/v1/profiles/' + id + '/share', payload: { hideBirth: true }, headers });
+    assert.equal(share.statusCode, 201);
+    const match = await app.inject({ method: 'POST', url: '/v1/match-shares', headers,
+      payload: { a: body(), b: body({ name: '다른 사람' }), relation: 'FAMILY', hideBirth: true } });
+    assert.equal(match.statusCode, 201);
+  }
+  const url = '/v1/my-shares';
+  assert.equal((await app.inject({ method: 'DELETE', url })).statusCode, 401);
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await app.inject({ method: 'DELETE', url, headers: a })).statusCode, 204);
+  }
+  const counts = () => ['share_link', 'match_share', 'auth_session', 'saju_profile'].map(t => db.prepare('SELECT 1 FROM ' + t).all().length);
+  assert.deepEqual(counts(), [1,1,2,2]);
+  const expiry = NOW + 30 * 86400000;
+  pruneExpired(db, expiry - 1);
+  assert.deepEqual(counts(), [1,1,0,2]);
+  pruneExpired(db, expiry);
+  assert.deepEqual(counts(), [0,0,0,2]);
+  await app.close();
+  db.close();
 });

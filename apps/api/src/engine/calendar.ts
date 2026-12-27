@@ -2,36 +2,7 @@
 import KoreanLunarCalendar from 'korean-lunar-calendar';
 import TERMS from '../../data/solar_terms.json' with { type: 'json' };
 
-export const MIN = 60_000;
-export const HOUR = 60 * MIN;
-export const DAY = 24 * HOUR;
-
-const seoulFmt = new Intl.DateTimeFormat('en-US', {
-  timeZone: 'Asia/Seoul', hourCycle: 'h23',
-  year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric',
-});
-
-/** instant의 Asia/Seoul UTC 오프셋(ms). tzdata 이력(LMT, +8:30 시기, 서머타임) 포함 */
-export function seoulOffset(utc: number): number {
-  const p: Record<string, string> = {};
-  for (const { type, value } of seoulFmt.formatToParts(new Date(utc))) p[type] = value;
-  const wall = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second);
-  return wall - Math.floor(utc / 1000) * 1000;
-}
-
-/** 서울 벽시계 → UTC. 서머타임 시작으로 없는 시각은 null, 두 번 있는 시각은 표준시로 해석 */
-export function seoulWallToUtc(wall: number): number | null {
-  // 후보 오프셋(+8:27 ~ +10:00)이 모두 이 4시간 창 안에 있으므로 창 양끝의 오프셋만 보면 된다
-  const candidates = new Set([seoulOffset(wall - 11 * HOUR), seoulOffset(wall - 7 * HOUR)]);
-  const valid = [...candidates].filter(o => seoulOffset(wall - o) === o);
-  return valid.length ? wall - Math.min(...valid) : null;
-}
-
-/** 서머타임 여부: 같은 해 1월보다 정확히 1시간 빠르면 서머타임 (1954·1961 표준시 변경은 30분이라 제외됨) */
-export function isSeoulDst(utc: number): boolean {
-  const year = new Date(utc + seoulOffset(utc)).getUTCFullYear();
-  return seoulOffset(utc) - seoulOffset(Date.UTC(year, 0, 15)) === HOUR;
-}
+export * from '../shared/time.ts';
 
 const klc = new KoreanLunarCalendar();
 
@@ -49,7 +20,8 @@ export function lunarToSolar(y: number, m: number, d: number, leap: boolean): [n
 
 export function solarToLunar(y: number, m: number, d: number): { year: number; month: number; day: number; intercalation: boolean } {
   klc.setSolarDate(y, m, d);
-  return klc.getLunarCalendar();
+  const lunar = klc.getLunarCalendar();
+  return { ...lunar, intercalation: !!lunar.intercalation };
 }
 
 /** [절입 UTC ms, 월지 idx], 시간순. scripts/gen-solar-terms.ts로 생성 */

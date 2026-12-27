@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { calculate, SajuInputError } from '../engine/index.ts';
 import { CATEGORIES, FILTERS, MATCH_CATEGORIES, PLACEHOLDER, buildMatchReport, buildReport, getPath, leaves } from './engine.ts';
-import type { Rule, RuleSet } from './engine.ts';
+import type { Expr, Rule, RuleSet } from './engine.ts';
 import { generateConditions } from './conditions.ts';
 import { RELATIONS, matchFacts } from '../engine/match.ts';
 
@@ -82,6 +82,7 @@ export function loadRuleSet(dir: string, version: string): { ruleSet: RuleSet; p
 export function validateRuleSet(rs: RuleSet): string[] {
   const errors: string[] = [];
   const sectionKeys = new Set(rs.sections.map(s => `${s.category}/${s.section}`));
+  if (sectionKeys.size !== rs.sections.length) errors.push('sections.csv: 카테고리와 섹션 조합 중복');
   const allCategories = [...Object.keys(CATEGORIES), ...Object.keys(MATCH_CATEGORIES)];
 
   for (const s of rs.sections) {
@@ -103,6 +104,21 @@ export function validateRuleSet(rs: RuleSet): string[] {
     if (!Number.isInteger(r.priority)) errors.push(`${where}: priority는 정수여야 합니다`);
     if (r.isFallback && leaves(r.expr).length) errors.push(`${where}: fallback 룰에는 조건을 넣지 않습니다`);
     for (const code of leaves(r.expr)) if (!rs.conds[code]) errors.push(`${where}: 없는 조건 코드 ${code}`);
+    function checkConditions(expr: Expr) {
+      if (typeof expr === 'string') return;
+      const values = new Map<string, unknown>();
+      for (const code of expr.all ?? []) {
+        if (typeof code !== 'string') continue;
+        if (expr.none?.includes(code)) errors.push(where + ': 필수·제외 조건 충돌 ' + code);
+        const cond = rs.conds[code];
+        if (cond?.operator !== 'eq') continue;
+        if (values.has(cond.paramKey) && values.get(cond.paramKey) !== cond.value)
+          errors.push(where + ': 동일 항목 조건 충돌 ' + cond.paramKey);
+        values.set(cond.paramKey, cond.value);
+      }
+      for (const child of [...expr.all ?? [], ...expr.any ?? [], ...expr.none ?? []]) checkConditions(child);
+    }
+    checkConditions(r.expr);
     if (!r.templates.length) errors.push(`${where}: 템플릿이 없습니다`);
 
     const variants = r.templates.map(t => t.variantNo);
@@ -112,7 +128,7 @@ export function validateRuleSet(rs: RuleSet): string[] {
     for (const t of r.templates) {
       const at = `${where}#${t.variantNo}`;
       const text = `${t.title}\n${t.body}`;
-      if (!t.body) errors.push(`${at}: 본문이 비어 있습니다`);
+      if (!t.body.trim()) errors.push(`${at}: 본문이 비어 있습니다`);
       for (const [, p, filters] of text.matchAll(PLACEHOLDER)) {
         if (p !== 'name' && getPath(sample, p) === undefined) errors.push(`${at}: 알 수 없는 플레이스홀더 {{${p}}}`);
         for (const f of filters.split('|').slice(1)) if (!FILTERS.includes(f)) errors.push(`${at}: 알 수 없는 필터 |${f}`);

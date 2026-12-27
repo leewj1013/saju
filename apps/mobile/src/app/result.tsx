@@ -1,11 +1,12 @@
+import { ForecastPanel, forecastLabel } from '../components/ForecastPanel';
 // SCR-RESULT-01 · 02 결과 (PRD §7.2): 요약 · 만세력 · 오행/십성 · 해석 탭 · 대운/세운
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Button, C, Chip, ErrorText, OH, Points } from '../components/ui';
+import { Button, C, Chip, ErrorText, OH, Segmented } from '../components/ui';
 import {
-  ELEMENTS, ELEMENT_HANJA, LABELS, ReadingError, branchInfo, claimPendingSave, createPendingSave, createShare, errorMessage, fetchMe, listProfiles, loadLast, loadMatchDraft, requestReading, sameSaju, saveLast, saveMatchDraft,
+  ELEMENTS, ELEMENT_HANJA, LABELS, features, ReadingError, branchInfo, claimPendingSave, createPendingSave, createShare, errorMessage, fetchMe, listProfiles, loadLast, loadMatchDraft, requestReading, sameSaju, saveLast, saveMatchDraft,
   saveProfile, seoulToday, startGoogleLogin, stemInfo, track, zodiac,
 } from '../lib/saju';
 import type { Me, Reading, Saved } from '../lib/saju';
@@ -14,7 +15,8 @@ import { useTodayRefresh } from '../lib/useTodayRefresh';
 const COLUMNS = [['hour', '시주'], ['day', '일주'], ['month', '월주'], ['year', '연주']] as const; // 전통 표기: 오른쪽이 연주
 const GROUPS = ['BIGEOP', 'SIKSANG', 'JAESEONG', 'GWANSEONG', 'INSEONG'];
 const GROUP_TINTS = ['#1B1F24', '#4E5752', '#7C857F', '#A9B1AB', '#D3D9D3'];
-const LUCK_CARD_W = 92;
+import { LUCK_CARD_W, st } from '../components/resultStyles';
+import { TodayCard } from '../components/TodayCard';
 
 export type Claim = { result?: 'created' | 'existing' | 'full'; error?: string };
 
@@ -85,30 +87,42 @@ export function ResultBody({ saved, shared = false, claim = {}, onMatch, todayRe
   saved: Saved; shared?: boolean; claim?: Claim; onMatch?: () => void; todayRefreshFailed?: boolean;
 }) {
   const { chart, report } = saved.reading;
-  const [showDetails, setShowDetails] = useState(false);
-  const [showChart, setShowChart] = useState(false);
-  const [showLuck, setShowLuck] = useState(false);
+  const wide = useWindowDimensions().width >= 980;
+  const { view } = useLocalSearchParams<{ view?: string }>();
+  const [tab, setTab] = useState<'today' | 'detail' | 'chart' | 'luck' | 'year'>(
+    !shared && forecastLabel(view) ? 'year' : !shared && (view === 'detail' || view === 'chart' || view === 'luck') ? view : 'today'
+  );
   const advice = typeof chart.today?.score === 'number'
     ? report.categories.find(c => c.category === 'TODAY')?.sections.find(s => s.section === 'ADVICE')?.items[0]?.text
     : undefined;
 
   return (
-    <ScrollView style={st.screen} contentContainerStyle={[st.column, st.narrow]}>
+    <ScrollView style={st.screen} contentContainerStyle={[st.column, st.narrow, wide && (tab === 'chart' || tab === 'today') && { maxWidth: 1060 }]}>
       <Header saved={saved} shared={shared} />
-      <TodayCard chart={chart} advice={advice?.split(/(?<=[.!?])\s/)[0]} refreshFailed={todayRefreshFailed} />
-      {!shared && <SaveToArchive saved={saved} claim={claim} />}
-      <ResultDisclosure label="상세 풀이" open={showDetails} onToggle={() => setShowDetails(v => !v)}>
-        <Interpretation report={report} hideTodayAdvice={!!advice} />
-      </ResultDisclosure>
-      <ResultDisclosure label="만세력 · 오행 · 십성" open={showChart} onToggle={() => setShowChart(v => !v)}>
+      <Segmented label="사주 결과 메뉴" value={tab} onChange={setTab} options={[
+        { value: 'today', label: '오늘' }, { value: 'detail', label: '풀이' },
+        { value: 'chart', label: '만세력' }, { value: 'luck', label: '대운' },
+        ...(shared ? [] : [{ value: 'year' as const, label: '신년' }]),
+      ]} />
+      {tab === 'year' && !shared && <ForecastPanel saved={saved} initial={view} />}
+      {tab === 'today' && <View style={{ flexDirection: wide ? 'row' : 'column', gap: 16 }}>
+        <View style={wide && st.grow}>
+        <TodayCard chart={chart} advice={advice?.split(/(?<=[.!?])\s/)[0]} refreshFailed={todayRefreshFailed} />
+        </View>
+        <View style={wide && st.grow}><Interpretation report={report} onlyToday hideTodayAdvice={!!advice} /></View>
+      </View>}
+      {!shared && tab === 'today' && <Button variant="secondary" label="운세 캘린더" onPress={() => router.push('/calendar')} />}
+      {tab === 'detail' && <Interpretation report={report} excludeToday />}
+      {tab === 'chart' && <View style={{ flexDirection: wide ? 'row' : 'column', gap: 16 }}>
+        <View style={wide && st.grow}><ChartTable saved={saved} /></View>
+        <View style={[wide && st.grow, { gap: 16 }]}>
         <Summary reading={saved.reading} />
-        <ChartTable saved={saved} />
         <OhaengBars chart={chart} />
         <TenGodBar chart={chart} />
-      </ResultDisclosure>
-      <ResultDisclosure label="대운 · 세운" open={showLuck} onToggle={() => setShowLuck(v => !v)}>
-        <Luck chart={chart} />
-      </ResultDisclosure>
+        </View>
+      </View>}
+      {tab === 'luck' && <Luck chart={chart} />}
+      {!shared && <SaveToArchive saved={saved} claim={claim} />}
       <Text style={st.disclaimer}>전통 명리 이론에 기반한 참고용 해석이며, 의학·법률·투자 판단의 근거가 아닙니다.</Text>
       {shared
         ? (
@@ -152,6 +166,7 @@ export function ResultDisclosure({ label, open, onToggle, children }: { label: s
  * 로그인 도중 브라우저가 바뀌어도(카카오톡 → Chrome) 다시 입력하지 않게 하려는 것 (ResultScreen이 가져온 결과를 claim으로 넘김)
  */
 function SaveToArchive({ saved, claim }: { saved: Saved; claim: Claim }) {
+  const [enabled, setEnabled] = useState(false);
   const [showShare, setShowShare] = useState(false);
   const [status, setStatus] = useState<'idle' | 'saving' | 'created' | 'existing'>(
     claim.result === 'created' ? 'created' : claim.result === 'existing' ? 'existing' : 'idle',
@@ -159,6 +174,7 @@ function SaveToArchive({ saved, claim }: { saved: Saved; claim: Claim }) {
   const [error, setError] = useState<string | undefined>(claim.result === 'full' ? errorMessage('ARCHIVE_FULL') : claim.error);
   const [me, setMe] = useState<Me | null | undefined>(undefined);
   useEffect(() => {
+    features().then(f => setEnabled(f.archive)).catch(() => {});
     fetchMe().then(user => {
       setMe(user);
       if (!user) return;
@@ -201,7 +217,7 @@ function SaveToArchive({ saved, claim }: { saved: Saved; claim: Claim }) {
     }
   };
 
-  if (Platform.OS !== 'web') return null;
+  if (!enabled || Platform.OS !== 'web') return null;
   const done = status === 'created' || status === 'existing';
   return (
     <View style={st.disclosureGroup}>
@@ -337,11 +353,11 @@ function Header({ saved, shared }: { saved: Saved; shared: boolean }) {
           <>
             <Text style={st.meta}>양력 {converted.solarDate.replaceAll('-', '.')} {profile.birthTime ?? '시간 모름'}</Text>
             <Text style={st.meta}>
-              음력 {converted.lunar.date.replaceAll('-', '.')}{converted.lunar.isLeapMonth ? ' (윤달)' : ''} · {zodiac(chart.pillars.year.branch)}띠
+              음력 {converted.lunar.date.replaceAll('-', '.')}{converted.lunar.isLeapMonth ? ' (윤달)' : ''} · {zodiac(chart.pillars.year!.branch)}띠
             </Text>
           </>
         ) : (
-          <Text style={st.meta}>생년월일시 비공개 · {zodiac(chart.pillars.year.branch)}띠</Text>
+          <Text style={st.meta}>생년월일시 비공개 · {zodiac(chart.pillars.year!.branch)}띠</Text>
         )}
       </View>
       {!shared && (
@@ -349,51 +365,6 @@ function Header({ saved, shared }: { saved: Saved; shared: boolean }) {
           <Text style={st.link}>수정</Text>
         </Pressable>
       )}
-    </View>
-  );
-}
-
-const WEEKDAY = ['일', '월', '화', '수', '목', '금', '토'];
-
-/** 맨 위 오늘의 운세 점수. 보관함에 저장해 둔 옛 결과에는 점수가 없어 그때는 보이지 않는다 */
-function TodayCard({ chart, advice, refreshFailed }: { chart: any; advice?: string; refreshFailed: boolean }) {
-  const today = chart.today;
-  if (typeof today?.score !== 'number') {
-    return refreshFailed ? <View style={st.card}><Text style={st.meta} accessibilityLiveRegion="polite">오늘 운세를 불러오지 못했어요.</Text></View> : null;
-  }
-  const [y, m, d] = today.date.split('-').map(Number);
-  const dateLabel = `${m}월 ${d}일 (${WEEKDAY[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]})`;
-  const label = `${dateLabel} · ${today.ganjiKo}일`;
-  const title = today.date === seoulToday() ? '오늘의 운세' : '지난 운세';
-  const change = typeof today.change !== 'number' ? '' : today.change === 0 ? '전날과 동일'
-    : `전날보다 ${Math.abs(today.change)}점 ${today.change > 0 ? '상승' : '하락'}`;
-  const areas = [['wealth', '재물'], ['love', '애정'], ['work', '직장'], ['health', '건강'], ['social', '대인']] as const;
-  const points: { label: string; tone: 'good' | 'care' }[] = today.points?.slice(0, 2) ?? [];
-  return (
-    <View style={[st.card, st.todayCard]}>
-      <View style={st.todayRow} accessible accessibilityLabel={`${title} ${today.score}점, ${change}, ${LABELS[today.band]}, ${label}`}>
-        <Text style={st.todayScore}>{today.score}<Text style={st.todayUnit}>점</Text></Text>
-        <View style={[st.grow, { gap: 2 }]}>
-          <Text style={st.eyebrow}>{title}</Text>
-          <Text style={st.h3}>{LABELS[today.band]}</Text>
-          <Text style={st.meta}>{label}</Text>
-          {!!change && <Text style={st.meta}>{change}</Text>}
-        </View>
-      </View>
-      {today.areas && <View style={st.areaRow}>
-        {areas.map(([key, name]) => (
-          <View key={key} style={st.area} accessible accessibilityLabel={`${name}운 ${today.areas[key]}점`}>
-            <Text style={st.meta}>{name}</Text>
-            <Text style={st.areaValue}>{today.areas[key]}</Text>
-          </View>
-        ))}
-      </View>}
-      <Points points={points} />
-      {advice && <View style={st.todayAdvice}>
-        <Text style={st.eyebrow}>{today.date === seoulToday() ? '오늘 해볼 일' : '이날의 조언'}</Text>
-        <Text style={st.body}>{advice}</Text>
-      </View>}
-      {refreshFailed && <Text style={st.meta} accessibilityLiveRegion="polite">오늘 운세를 불러오지 못했어요.</Text>}
     </View>
   );
 }
@@ -463,22 +434,22 @@ function ChartTable({ saved }: { saved: Saved }) {
         <Text style={st.tLabel} />
         {COLUMNS.map(([key, column]) => <Text key={key} style={[st.tCell, st.tHead]}>{column}</Text>)}
       </View>
-      {row('십성', key => (key === 'day' ? text('일간', true) : text(LABELS[chart.tenGods[key]?.stem] ?? '')))}
+      {row('십성', key => (key === 'day' ? text('일간', true) : text(LABELS[chart.tenGods[key]?.stem ?? ''] ?? '')))}
       {row('천간', (key, column) => (chart.pillars[key]
         ? <GanjiCell info={stemInfo(chart.pillars[key].stem)} label={`${column} 천간`} dayMaster={key === 'day'} />
         : <View style={[st.cell, st.cellEmpty]}><Text style={st.cellEmptyText}>시간{'\n'}미상</Text></View>), true)}
       {row('지지', (key, column) => (chart.pillars[key]
         ? <GanjiCell info={branchInfo(chart.pillars[key].branch)} label={`${column} 지지`} />
         : <View style={[st.cell, st.cellEmpty]} />), true)}
-      {row('십성', key => text(LABELS[chart.tenGods[key]?.branch] ?? ''))}
+      {row('십성', key => text(LABELS[chart.tenGods[key]?.branch ?? ''] ?? ''))}
       {row('지장간', key => text((chart.hiddenStems[key] ?? []).map((h: string) => LABELS[h]).join('')))}
-      {row('12운성', key => text(LABELS[chart.twelveStages[key]] ?? ''))}
+      {row('12운성', key => text(LABELS[chart.twelveStages[key] ?? ''] ?? ''))}
       <Text style={st.caption}>{caption.join('\n')}</Text>
     </View>
   );
 }
 
-function OhaengBars({ chart }: { chart: any }) {
+function OhaengBars({ chart }: { chart: Reading['chart'] }) {
   return (
     <View style={st.card}>
       <Text style={st.sectionTitle}>오행 분포</Text>
@@ -503,7 +474,7 @@ function OhaengBars({ chart }: { chart: any }) {
   );
 }
 
-function TenGodBar({ chart }: { chart: any }) {
+function TenGodBar({ chart }: { chart: Reading['chart'] }) {
   const group = chart.ss.group as Record<string, number>;
   return (
     <View style={st.card}>
@@ -523,14 +494,17 @@ function TenGodBar({ chart }: { chart: any }) {
   );
 }
 
-export function Interpretation({ report, hideTodayAdvice = false, hideMatchSummary = false }: {
-  report: Reading['report']; hideTodayAdvice?: boolean; hideMatchSummary?: boolean;
+export function Interpretation({ report: original, onlyToday, excludeToday, hideTodayAdvice = false, hideMatchSummary = false }: {
+  report: Reading['report']; onlyToday?: boolean; excludeToday?: boolean; hideTodayAdvice?: boolean; hideMatchSummary?: boolean;
 }) {
-  const [tab, setTab] = useState(report.categories[0].category);
+  const report = { ...original, categories: original.categories.filter(c =>
+    onlyToday ? c.category === 'TODAY' : !excludeToday || c.category !== 'TODAY') };
+  const [tab, setTab] = useState(report.categories[0]?.category);
+  if (!report.categories.length) return null;
   const category = report.categories.find(c => c.category === tab)!;
   return (
     <View style={st.card}>
-      <ScrollRow label="운세 탭" step={200} title={<Text style={st.sectionTitle}>풀이</Text>}>
+      {!onlyToday && <ScrollRow label="운세 탭" step={200} title={<Text style={st.sectionTitle}>풀이</Text>}>
         {report.categories.map(c => {
           const on = c.category === tab;
           return (
@@ -539,7 +513,7 @@ export function Interpretation({ report, hideTodayAdvice = false, hideMatchSumma
             </Pressable>
           );
         })}
-      </ScrollRow>
+      </ScrollRow>}
       {category.sections.filter(section =>
         !(hideTodayAdvice && tab === 'TODAY' && section.section === 'ADVICE')
         && !(hideMatchSummary && tab === 'MATCH_TOTAL' && section.section === 'SUMMARY'),
@@ -625,7 +599,7 @@ function ScrollRow({ title, label, step, initialX = 0, children }: {
   );
 }
 
-function Luck({ chart }: { chart: any }) {
+function Luck({ chart }: { chart: Reading['chart'] }) {
   const daewoon = chart.daewoon;
   const current: number = daewoon.current?.order ?? 0;
   return (
@@ -634,7 +608,7 @@ function Luck({ chart }: { chart: any }) {
         label="대운" step={2 * (LUCK_CARD_W + 8)} initialX={current > 1 ? (current - 2) * (LUCK_CARD_W + 8) : 0}
         title={<Text style={st.sectionTitle}>대운 <Text style={st.meta}>대운수 {daewoon.number} · {LABELS[daewoon.direction]}</Text></Text>}
       >
-        {daewoon.list.map((d: any, i: number) => {
+        {daewoon.list.map((d, i) => {
           const on = d.order === current;
           const age = daewoon.number + 10 * i;
           return (
@@ -652,7 +626,7 @@ function Luck({ chart }: { chart: any }) {
         })}
       </ScrollRow>
       <ScrollRow label="세운" step={3 * 72} title={<Text style={st.sectionTitle}>세운</Text>}>
-        {chart.seun.list.map((y: any) => (
+        {chart.seun.list.map((y) => (
           <View key={y.year} style={[st.seun, y.year === chart.seun.year && st.luckCardOn]} accessible accessibilityLabel={`${y.year}년 ${y.ganjiKo}`}>
             <Text style={st.meta}>{y.year}</Text>
             <Text style={st.seunGanji}>{y.ganjiKo}</Text>
@@ -662,107 +636,3 @@ function Luck({ chart }: { chart: any }) {
     </View>
   );
 }
-
-const st = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: C.ground },
-  grow: { flex: 1 },
-  todayRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
-  // 궁합 점수(40)보다 작게: 여기서는 화면의 주인공이 아니라 글의 머리말
-  todayScore: { fontSize: 32, lineHeight: 38, fontWeight: '700', color: C.ink, fontVariant: ['tabular-nums'] },
-  todayUnit: { fontSize: 15, fontWeight: '600', color: C.ink2 },
-  bold: { fontWeight: '700' },
-  hidden: { opacity: 0 },
-  empty: { alignItems: 'center', justifyContent: 'center', gap: 16, padding: 24 },
-  column: { padding: 20, gap: 16, paddingBottom: 48 },
-  narrow: { width: '100%', maxWidth: 800, alignSelf: 'center' },
-  card: { backgroundColor: C.surface, borderRadius: 12, padding: 16, gap: 12, borderWidth: 1, borderColor: C.rule },
-  todayCard: { backgroundColor: '#FAF8F2', borderColor: '#DCD2BD' },
-  areaRow: { flexDirection: 'row', flexWrap: 'wrap', borderTopWidth: 1, borderTopColor: '#DCD2BD', paddingTop: 10, rowGap: 8 },
-  area: { flexGrow: 1, flexBasis: 40, alignItems: 'center', gap: 2 },
-  areaValue: { color: C.ink, fontSize: 17, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  todayAdvice: { borderTopWidth: 1, borderTopColor: '#DCD2BD', paddingTop: 10, gap: 4 },
-  toolbar: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  disclosureGroup: { gap: 8 },
-  disclosure: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  collapsed: { display: 'none' },
-  header: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingHorizontal: 4 },
-  name: { fontSize: 20, fontWeight: '700', color: C.ink },
-  meta: { fontSize: 13, color: C.ink2, lineHeight: 19, fontVariant: ['tabular-nums'] },
-  muted: { color: C.ink3, fontWeight: '400' },
-  link: { fontSize: 15, color: C.ink, textDecorationLine: 'underline', paddingTop: 4 },
-  eyebrow: { fontSize: 12, color: C.ink2, letterSpacing: 0.6, fontWeight: '600' },
-  h2: { fontSize: 20, fontWeight: '700', color: C.ink, lineHeight: 28 },
-  h3: { fontSize: 17, fontWeight: '700', color: C.ink, lineHeight: 25 },
-  itemTitle: { fontSize: 15, fontWeight: '600', color: C.ink },
-  body: { fontSize: 15, color: C.ink, lineHeight: 25 },
-  sectionTitle: { fontSize: 16, fontWeight: '700', color: C.ink },
-  caption: { fontSize: 12, color: C.ink2, lineHeight: 18 },
-  disclaimer: { fontSize: 12, color: C.ink3, lineHeight: 18, textAlign: 'center', paddingHorizontal: 12 },
-
-  summaryRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
-  saveRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  shareBox: { gap: 10, borderTopWidth: 1, borderTopColor: C.ruleSoft, paddingTop: 12 },
-  shareUrl: { fontSize: 13, color: C.ink, backgroundColor: C.tint, borderRadius: 8, padding: 10, fontVariant: ['tabular-nums'] },
-  check: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 },
-  box: { width: 20, height: 20, borderRadius: 4, borderWidth: 1.5, borderColor: C.ink2, alignItems: 'center', justifyContent: 'center' },
-  boxOn: { backgroundColor: C.ink, borderColor: C.ink },
-  boxMark: { color: C.surface, fontSize: 13, lineHeight: 15, fontWeight: '700' },
-  checkText: { fontSize: 14, color: C.ink },
-  bigCell: { width: 64, height: 64, borderRadius: 10, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  bigHanja: { fontSize: 34, fontWeight: '600' },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-
-  tRow: { flexDirection: 'row', alignItems: 'center', minHeight: 30 },
-  tRowTall: { minHeight: 70 },
-  tLabel: { width: 48, fontSize: 12, color: C.ink2 },
-  tCell: { flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'center' },
-  tHead: { textAlign: 'center', fontSize: 13, fontWeight: '600', color: C.ink },
-  tText: { fontSize: 13, color: C.ink, textAlign: 'center' },
-  cell: { width: '100%', maxWidth: 56, height: 56, borderRadius: 8, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  dayMaster: { width: '100%', maxWidth: 64, borderWidth: 2, borderColor: C.ink, borderRadius: 10, padding: 2 },
-  cellYinYang: { position: 'absolute', top: 2, right: 5, fontSize: 10, fontWeight: '700' },
-  cellHanja: { fontSize: 24, lineHeight: 28, fontWeight: '600' },
-  cellKo: { fontSize: 11, lineHeight: 13 },
-  cellEmpty: { borderStyle: 'dashed', borderColor: C.ink3, backgroundColor: C.surface },
-  cellEmptyText: { fontSize: 11, color: C.ink2, textAlign: 'center' },
-
-  barRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  barLabel: { width: 36, fontSize: 14, fontWeight: '600', color: C.ink },
-  track: { flex: 1, height: 14, borderRadius: 4, backgroundColor: C.ruleSoft, overflow: 'hidden' },
-  fill: { height: '100%', borderRadius: 4, borderWidth: 1 },
-  barValue: { width: 64, fontSize: 13, color: C.ink, textAlign: 'right', fontVariant: ['tabular-nums'] },
-  barChip: { width: 48, alignItems: 'flex-start' },
-
-  stack: { flexDirection: 'row', height: 16, borderRadius: 4, overflow: 'hidden', borderWidth: 1, borderColor: C.rule },
-  legend: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 14, rowGap: 6 },
-  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  swatch: { width: 10, height: 10, borderRadius: 2, borderWidth: 1, borderColor: C.rule },
-
-  tab: { paddingHorizontal: 14, minHeight: 44, justifyContent: 'center', borderRadius: 999, backgroundColor: C.tint },
-  tabOn: { backgroundColor: C.ink },
-  tabText: { fontSize: 14, color: C.ink2, fontWeight: '500' },
-  tabTextOn: { color: C.surface, fontWeight: '600' },
-  section: { gap: 12 },
-  advice: { backgroundColor: C.tint, borderRadius: 10, padding: 14 },
-
-  luckRow: { gap: 8 },
-  scrollRow: { gap: 8 },
-  rowHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  arrow: {
-    width: 36, height: 36, borderRadius: 18, borderWidth: 1, borderColor: C.rule, backgroundColor: C.surface,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  arrowDisabled: { opacity: 0.35 },
-  arrowText: { fontSize: 20, lineHeight: 22, fontWeight: '600', color: C.ink },
-  pressed: { opacity: 0.7 },
-  scrollbarRoom: { paddingBottom: 10 }, // 웹 가로 스크롤바가 카드 테두리를 가리지 않게
-  luckCard: { width: LUCK_CARD_W, alignItems: 'center', gap: 3, padding: 8, borderRadius: 10, borderWidth: 1, borderColor: C.ruleSoft },
-  luckCardOn: { borderWidth: 2, borderColor: C.ink },
-  nowTag: { fontSize: 11, fontWeight: '700', color: C.ink },
-  miniPair: { flexDirection: 'row', gap: 3 },
-  mini: { width: 28, height: 28, borderRadius: 5, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  miniText: { fontSize: 15, fontWeight: '600' },
-  luckAge: { fontSize: 14, fontWeight: '700', color: C.ink, fontVariant: ['tabular-nums'] },
-  seun: { alignItems: 'center', paddingVertical: 8, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: C.ruleSoft },
-  seunGanji: { fontSize: 15, fontWeight: '600', color: C.ink },
-});

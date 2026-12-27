@@ -1,11 +1,13 @@
+import { LocalArchive } from '../components/LocalArchive';
+import { DataControls } from '../components/DataControls';
 // SCR-MY-02 사주 보관함 (PRD §7.3): 목록 · 태그 필터 · 열기 · 태그/대표 지정 · 삭제. 로그인 필요 (웹)
 import { useCallback, useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Button, C, Chip, ErrorText } from '../components/ui';
 import {
   ReadingError, TAGS, deleteProfile, errorMessage, listProfiles, loadMatchDraft, openProfile, personOf, regionName, relationOfTag,
-  saveLast, saveMatchDraft, startGoogleLogin, tagLabel, updateProfile,
+  saveLast, saveMatchDraft, features, tagLabel, updateProfile,
 } from '../lib/saju';
 import type { ArchivedProfile, Tag } from '../lib/saju';
 
@@ -45,6 +47,7 @@ function ChoiceChips<T extends string | null>({ label, options, value, onChange,
 
 export default function ArchiveScreen() {
   const [state, setState] = useState<State>({ status: 'loading' });
+  const [local, setLocal] = useState(false);
   const [filter, setFilter] = useState<Tag | 'ALL'>('ALL');
   const [editId, setEditId] = useState<string | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
@@ -53,6 +56,7 @@ export default function ArchiveScreen() {
 
   const load = useCallback(async () => {
     try {
+      if (Platform.OS !== 'web' || !(await features()).archive) { setLocal(true); return; }
       setState({ status: 'ready', ...(await listProfiles()) });
     } catch (e) {
       const code = codeOf(e);
@@ -92,18 +96,10 @@ export default function ArchiveScreen() {
     await load();
   });
 
+  if (local) return <LocalArchive login={false} />;
   if (state.status === 'loading') return <View style={st.screen} />;
 
-  if (state.status === 'login') {
-    return (
-      <View style={[st.screen, st.center]}>
-        <View style={st.message}>
-          <Text style={st.h2}>로그인하면 저장한 사주를 볼 수 있어요</Text>
-          <Button label="Google로 로그인" onPress={() => startGoogleLogin('/archive')} />
-        </View>
-      </View>
-    );
-  }
+  if (state.status === 'login') return <LocalArchive login />;
 
   if (state.status === 'error') {
     return (
@@ -224,6 +220,7 @@ export default function ArchiveScreen() {
             );
           })
         )}
+        <DataControls member />
       </View>
     </ScrollView>
   );

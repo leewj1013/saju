@@ -1,19 +1,19 @@
-// API 서버 (PRD §6). 첫 슬라이스: 비회원이 입력 → 계산 + 해석을 한 번에 받는 흐름.
-// DB 저장 · 로그인 · 보관함 · 공유 · PDF는 다음 슬라이스에서 붙인다.
+import { forecast } from './engine/forecast.ts';
+// 사주 조회, 회원·공유 API와 웹 앱을 함께 제공한다.
 import fs from 'node:fs';
 import path from 'node:path';
 import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { calculate, SajuInputError } from './engine/index.ts';
+import { calculate, calendarDays, SajuInputError } from './engine/index.ts';
 import type { SajuInput, SajuOptions } from './engine/index.ts';
-import { buildMatchReport, buildReport, withTodayScoreReport } from './rules/engine.ts';
+import { buildMatchReport, buildReport, dailyAdvice, withTodayScoreReport } from './rules/engine.ts';
 import { RELATIONS } from './engine/match.ts';
 import type { Relation } from './engine/match.ts';
 import type { RuleSet } from './rules/engine.ts';
 import { loadRuleSet, validateRuleSet } from './rules/authoring.ts';
 import { loadPublishedRuleSet, publishRuleSet, versionOf } from './rules/store.ts';
-import { openDb } from './db.ts';
+import { openDb, pruneExpired } from './db.ts';
 import fastifyCookie from '@fastify/cookie';
 import type { DatabaseSync } from 'node:sqlite';
 import { registerGoogleAuth } from './auth.ts';
@@ -131,7 +131,7 @@ export function buildServer({
   const app = Fastify({
     logger: logger && {
       serializers: {
-        req: req => ({
+        req: (req: FastifyRequest) => ({
           method: req.method,
           url: redactUrl(req.url),
           host: req.headers.host,
@@ -192,6 +192,18 @@ export function buildServer({
     };
   };
 
+  if (db) {
+    const clean = () => {
+      try { pruneExpired(db, now()); }
+      catch (err) { app.log.error(err, '만료 데이터 정리 실패'); }
+    };
+    clean();
+    const timer = setInterval(clean, 3_600_000);
+    timer.unref();
+    app.addHook('onClose', async () => { clearInterval(timer); });
+  }
+
+  app.get('/v1/features', async () => ({ google: !!google, archive: !!google && !!dataKey }));
   app.get('/health', async () => ({ ok: true, ruleSetVersion: ruleSet.version }));
 
   let auth: ReturnType<typeof registerGoogleAuth> | undefined;
@@ -237,6 +249,39 @@ export function buildServer({
       throw e;
     }
   };
+
+  app.post('/v1/calendar', {
+    schema: { body: { ...READING_BODY, required: [...READING_BODY.required, 'month'],
+      properties: { ...READING_BODY.properties, month: { type: 'string', maxLength: 7 } } } },
+    preHandler: limiter(rateLimitPerMin),
+  }, async (req, reply) => {
+    const { profile, options, month } = req.body as { profile: SajuInput; options: SajuOptions; month: string };
+    reply.header('Cache-Control', 'no-store');
+    try {
+      const days = calendarDays(profile, options, month, now()).map(day => ({
+        ...day, advice: dailyAdvice(day.date, day.points[0]),
+      }));
+      return { month, days };
+    } catch (e) {
+      if (e instanceof SajuInputError) return reply.code(400).send({ errors: e.errors });
+      throw e;
+    }
+  });
+
+  app.post('/v1/forecast', {
+    schema: { body: { ...READING_BODY, required: [...READING_BODY.required, 'year'],
+      properties: { ...READING_BODY.properties, year: { type: 'integer' } } } },
+    preHandler: limiter(rateLimitPerMin),
+  }, async (req, reply) => {
+    const { profile, options, year } = req.body as { profile: SajuInput; options: SajuOptions; year: number };
+    reply.header('Cache-Control', 'no-store');
+    try {
+      return forecast(profile, options, year, now());
+    } catch (e) {
+      if (e instanceof SajuInputError) return reply.code(400).send({ errors: e.errors });
+      throw e;
+    }
+  });
 
   app.post('/v1/readings', { schema: { body: READING_BODY }, preHandler: limiter(rateLimitPerMin) }, async (req, reply) => {
     const { profile, options } = req.body as { profile: SajuInput & { name?: string }; options: SajuOptions };

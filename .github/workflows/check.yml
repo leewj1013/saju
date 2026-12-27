@@ -1,0 +1,19 @@
+name: Saju checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --prefix apps/api
+      - run: npm test --prefix apps/api
+      - run: npm ci --prefix apps/mobile
+      - run: npm test --prefix apps/mobile
+      - run: npm run typecheck --prefix apps/mobile
+      - run: npm run build:web --prefix apps/mobile

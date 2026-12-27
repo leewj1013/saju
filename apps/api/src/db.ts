@@ -40,3 +40,13 @@ export function transaction<T>(db: DatabaseSync, fn: () => T): T {
     throw e;
   }
 }
+
+/** 만료 시각부터 조회는 즉시 차단하고 저장된 행은 다음 정리 때 제거한다. */
+export function pruneExpired(db: DatabaseSync, now: number) {
+  const cutoff = new Date(now).toISOString();
+  transaction(db, () => {
+    for (const table of ['auth_session', 'pending_save', 'share_link', 'match_share']) {
+      db.prepare('DELETE FROM ' + table + ' WHERE expires_at <= ?').run(cutoff);
+    }
+  });
+}

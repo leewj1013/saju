@@ -1,3 +1,5 @@
+import os from 'node:os';
+import { backup, DatabaseSync } from 'node:sqlite';
 // SQLite: 마이그레이션 · 룰 세트 저장/발행/로드 (PRD §5.2)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -69,4 +71,21 @@ test('이미 저장된 조건 코드의 의미가 바뀌면 발행을 막고 되
   assert.throws(() => publishRuleSet(db, bad), /OH_WOOD_GT_40/);
   assert.equal(loadPublishedRuleSet(db)!.version, v1.version);
   assert.deepEqual(Object.keys(statuses(db)), [v1.version]);
+});
+
+test('WAL 데이터베이스 백업을 별도 경로에서 복원하고 무결성과 행을 확인한다', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'saju-restore-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const source = openDb(path.join(dir, 'original.db'));
+  const copy = path.join(dir, 'backup.db');
+  try {
+    source.prepare('INSERT INTO app_user (user_id, provider_uid) VALUES (?, ?)').run('backup-test', 'sample');
+    await backup(source, copy);
+  } finally { source.close(); }
+  const restored = new DatabaseSync(copy, { readOnly: true });
+  try {
+    assert.equal(restored.prepare('PRAGMA integrity_check').get()?.integrity_check, 'ok');
+    assert.deepEqual(restored.prepare('PRAGMA foreign_key_check').all(), []);
+    assert.equal(restored.prepare('SELECT user_id FROM app_user').get()?.user_id, 'backup-test');
+  } finally { restored.close(); }
 });

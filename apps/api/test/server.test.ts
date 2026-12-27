@@ -163,3 +163,56 @@ test('IP당 분당 요청 제한', async () => {
   for (let i = 0; i < 3; i++) codes.push((await app.inject({ method: 'POST', url: '/v1/readings', payload: body() })).statusCode);
   assert.deepEqual(codes, [200, 200, 429]);
 });
+
+test('연간 풀이 API의 연도·생일 검증과 개인정보 캐시 방지', async () => {
+  const app = server();
+  const post = (payload: object) => app.inject({ method: 'POST', url: '/v1/forecast', payload });
+  const result = await post({ ...body(), year: 2027 });
+  assert.equal(result.statusCode, 200);
+  assert.equal(result.headers['cache-control'], 'no-store');
+  assert.doesNotMatch(result.body, /홍길동|1990-01-01/);
+  assert.equal(result.json().months.length, 12);
+  assert.equal(result.json().areas.length, 7);
+  for (const payload of [body(), { ...body(), year: 2028 }, { ...body(), year: 2025 },
+    { ...body({ birthDate: '1990-02-30' }), year: 2026 }]) {
+    assert.equal((await post(payload)).statusCode, 400);
+  }
+  await app.close();
+});
+
+test('월간 캘린더와 단건 조회의 일진·점수·조언이 일치한다', async () => {
+  const app = server();
+  const res = await app.inject({ method: 'POST', url: '/v1/calendar', payload: { ...body(), month: '2026-09' } });
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.headers['cache-control'], 'no-store');
+  assert.doesNotMatch(res.body, /홍길동|1990-01-01/);
+  const days = res.json().days;
+  assert.equal(days.length, 30);
+  const single = (await app.inject({ method: 'POST', url: '/v1/readings', payload: body() })).json();
+  const { advice, ...today } = days[12];
+  assert.deepEqual(today, single.chart.today);
+  assert.equal(advice, single.report.categories[0].sections.find((s: {section: string}) => s.section === 'ADVICE').items[0].text);
+  for (const [i,d] of days.entries()) {
+    if (i) assert.equal(d.change, d.score - days[i-1].score);
+    assert.equal(Object.keys(d.areas).length, 5);
+    assert.ok(Object.values<number>(d.areas).every(n => n >= 0 && n <= 100));
+    assert.ok(d.points.length && d.advice);
+  }
+  await app.close();
+});
+
+test('윤년과 출생월 경계 및 잘못된 월 처리', async () => {
+  const app = server();
+  const month = (month: string, birthDate = '1990-01-01') =>
+    app.inject({ method: 'POST', url: '/v1/calendar', payload: { ...body({ birthDate, birthTime: null }), month } });
+  assert.equal((await month('2024-02')).json().days.length, 29);
+  assert.equal((await month('2025-02')).json().days.length, 28);
+  assert.equal((await month('2026-12')).json().days.length, 31);
+  const birth = (await month('2024-02', '2024-02-29')).json().days;
+  assert.equal(birth.length, 1);
+  assert.equal(birth[0].date, '2024-02-29');
+  for (const invalid of ['1989-12','2024-2','2025-00','2025-13','2101-01','bad']) {
+    assert.equal((await month(invalid)).statusCode, 400);
+  }
+  await app.close();
+});

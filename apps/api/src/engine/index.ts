@@ -1,3 +1,5 @@
+import { strengthBand, daewoonNumber } from './policy.ts';
+import { correctedWall, hourIndex } from '../shared/time.ts';
 // 만세력 엔진 (PRD §4). 입력 → 원국 · 파생 지표 · 대운/세운 Context. IO 없음.
 import {
   MIN, HOUR, DAY, seoulOffset, seoulWallToUtc, isSeoulDst, lunarToSolar, solarToLunar, lastJeol, nextJeol, ipchun,
@@ -11,15 +13,8 @@ import { scoreDay } from './today.ts';
 
 export const ENGINE_VERSION = '1.1.0';
 
-export type SajuInput = {
-  gender: 'M' | 'F';
-  calendar: 'SOLAR' | 'LUNAR';
-  isLeapMonth?: boolean;
-  birthDate: string;          // YYYY-MM-DD (calendar 기준)
-  birthTime: string | null;   // HH:mm, null = 시간 모름
-  regionCode?: string;        // 기본 '11' 서울
-};
-export type SajuOptions = { jasiMode: 'UNIFIED' | 'SPLIT'; longitudeCorrection: boolean };
+import type { SajuInput, SajuOptions } from '../shared/contracts.ts';
+export type { SajuInput, SajuOptions } from '../shared/contracts.ts';
 export type FieldError = { field: string; code: string };
 
 export class SajuInputError extends Error {
@@ -35,13 +30,13 @@ const YEAR = 365.2422 * DAY;
 
 const mod = (a: number, n: number) => ((a % n) + n) % n;
 const element = (stem: number) => Math.floor(stem / 2);
-const mainStem = (branch: number) => HIDDEN[branch].at(-1)![0];
-const ganjiIdx = (stem: number, branch: number) => mod(6 * stem - 5 * branch, 60);
-const ganjiKo = (g: number) => STEM_KO[g % 10] + BRANCH_KO[g % 12];
+export const mainStem = (branch: number) => HIDDEN[branch].at(-1)![0];
+export const ganjiIdx = (stem: number, branch: number) => mod(6 * stem - 5 * branch, 60);
+export const ganjiKo = (g: number) => STEM_KO[g % 10] + BRANCH_KO[g % 12];
 const ymd = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 /** 일간 기준 십성: [그룹 idx, 코드] */
-function tenGod(dayStem: number, stem: number): [number, string] {
+export function tenGod(dayStem: number, stem: number): [number, string] {
   const rel = mod(element(stem) - element(dayStem), 5);
   return [rel, TEN_GODS[rel][stem % 2 === dayStem % 2 ? 0 : 1]];
 }
@@ -94,13 +89,36 @@ function validate(input: SajuInput, options: SajuOptions, asOf: number) {
 }
 
 export function calculate(input: SajuInput, options: SajuOptions, asOf = Date.now()) {
+  return prepare(input, options, asOf).reading;
+}
+
+// 한 달에 한 번만 원국과 대운을 계산한다. 월간 점수도 오늘의 운세와 같은 서울 정오 기준이다.
+export function calendarDays(input: SajuInput, options: SajuOptions, month: string, asOf = Date.now()) {
+  if (!/^(19\d{2}|20\d{2}|2100)-(0[1-9]|1[0-2])$/.test(month))
+    throw new SajuInputError([{ field: 'month', code: 'MONTH_INVALID' }]);
+  const { reading, daily } = prepare(input, options, asOf);
+  const first = Date.parse(month + '-01');
+  const [year, m] = month.split('-').map(Number);
+  const end = Date.UTC(year, m, 1);
+  const birth = Date.parse(reading.converted.solarDate);
+  if (end <= birth) throw new SajuInputError([{ field: 'month', code: 'BEFORE_BIRTH' }]);
+  const days = [];
+  let previous = daily(first - DAY).score;
+  for (let date = first; date < end; date += DAY) {
+    const day = daily(date);
+    if (date >= birth) days.push({ ...day, change: day.score - previous });
+    previous = day.score;
+  }
+  return days;
+}
+
+function prepare(input: SajuInput, options: SajuOptions, asOf: number) {
   const { solar, dayMs, utc, lon, hourKnown } = validate(input, options, asOf);
   const notices: { code: string; text: string }[] = [];
 
   // §4.3 보정 시각: 경도 보정 ON = 지방평균시, OFF = 당시 표준시(서머타임 제거)
   const dst = isSeoulDst(utc);
-  const standardOffset = seoulOffset(utc) - (dst ? HOUR : 0);
-  const corrected = options.longitudeCorrection ? utc + lon * 4 * MIN : utc + standardOffset;
+  const corrected = correctedWall(utc, lon, options.longitudeCorrection);
 
   // §4.4 ① 연주: 입춘 기준
   const sajuYear = utc >= ipchun(solar[0])[0] ? solar[0] : solar[0] - 1;
@@ -119,7 +137,7 @@ export function calculate(input: SajuInput, options: SajuOptions, asOf = Date.no
     const minutes = mod(corrected, DAY) / MIN;
     dayStart = corrected - mod(corrected, DAY);
     lateNight = minutes >= 23 * 60;
-    hourBranch = Math.floor((minutes + 60) / 120) % 12;
+    hourBranch = hourIndex(minutes);
     if (options.jasiMode === 'UNIFIED' && lateNight) dayStart += DAY;
   }
   const dayIdx = mod(Math.floor(dayStart / DAY) + 2440588 + 49, 60); // JDN + 49
@@ -136,10 +154,10 @@ export function calculate(input: SajuInput, options: SajuOptions, asOf = Date.no
   };
 
   // §4.5 파생 지표
-  const pillars: Record<string, unknown> = {};
-  const tenGods: Record<string, unknown> = {};
-  const hiddenStems: Record<string, unknown> = {};
-  const twelveStages: Record<string, unknown> = {};
+  const pillars: Record<string, { stem: string; branch: string } | null> = {};
+  const tenGods: Record<string, { stem: string | null; branch: string } | null> = {};
+  const hiddenStems: Record<string, string[] | null> = {};
+  const twelveStages: Record<string, string | null> = {};
   const ohCount = [0, 0, 0, 0, 0];
   const ohWeight = [0, 0, 0, 0, 0];
   const ssCount: Record<string, number> = Object.fromEntries(TEN_GODS.flat().map(g => [g, 0]));
@@ -184,7 +202,7 @@ export function calculate(input: SajuInput, options: SajuOptions, asOf = Date.no
   };
 
   const score = Math.round((support / available) * 100);
-  const band = score <= 24 ? 'VERY_WEAK' : score <= 44 ? 'WEAK' : score <= 55 ? 'BALANCED' : score <= 74 ? 'STRONG' : 'VERY_STRONG';
+  const band = strengthBand(score);
 
   // 격국: 월지 비겁 → 건록/양인, 아니면 정기→중기→여기 중 투출된 첫 천간(비겁 제외), 없으면 정기
   const monthMain = tenGod(dayStem, mainStem(monthBranch))[1];
@@ -275,7 +293,7 @@ export function calculate(input: SajuInput, options: SajuOptions, asOf = Date.no
 
   if (hourKnown && dst) notices.push({ code: 'DST_REMOVED', text: '서머타임 기간 출생이라 1시간을 빼고 계산했습니다.' });
   if (hourKnown && options.longitudeCorrection) {
-    const m = Math.round(lon * 4 - standardOffset / MIN);
+    const m = Math.round(lon * 4 - (correctedWall(utc, lon, false) - utc) / MIN);
     notices.push({ code: 'LONGITUDE_CORRECTED', text: `출생지 경도 보정 ${m < 0 ? '−' : '+'}${Math.abs(m)}분을 적용했습니다.` });
   }
   if (!hourKnown) {
@@ -287,7 +305,7 @@ export function calculate(input: SajuInput, options: SajuOptions, asOf = Date.no
   }
 
   const lunar = solarToLunar(...solar);
-  return {
+  const reading = {
     converted: {
       solarDate: ymd(dayMs),
       lunar: { date: ymd(Date.UTC(lunar.year, lunar.month - 1, lunar.day)), isLeapMonth: lunar.intercalation },
@@ -316,7 +334,7 @@ export function calculate(input: SajuInput, options: SajuOptions, asOf = Date.no
       love: { spouseStarGroup, spouseStarCount: groupCount[spouseStarGroup] },
       daewoon: {
         direction: forward ? 'FORWARD' : 'BACKWARD',
-        number: Math.max(1, Math.round(startAgeExact)),
+        number: daewoonNumber(startAgeExact),
         startAgeExact,
         list: daewoonList,
         current: cur < 0 ? null : { ...daewoonList[cur], yearsToNext: startAgeExact + 10 * (cur + 1) - age },
@@ -325,4 +343,5 @@ export function calculate(input: SajuInput, options: SajuOptions, asOf = Date.no
       today,
     },
   };
+  return { reading, daily };
 }

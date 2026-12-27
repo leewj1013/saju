@@ -184,3 +184,29 @@ test('커버리지 시뮬레이션', () => {
     }
   }
 });
+
+test('서로 다른 일간을 동시에 요구하거나 필수 조건을 제외하는 규칙 차단', () => {
+  const { ruleSet } = content();
+  ruleSet.rules[0].expr = { all: ['DM_GAP', 'DM_EUL'], none: ['DM_GAP'] };
+  const errors = validateRuleSet(ruleSet).join(' ');
+  assert.match(errors, /필수·제외 조건 충돌/);
+  assert.match(errors, /동일 항목 조건 충돌/);
+});
+
+test('같은 문장은 한 번만 표시하고 다음 후보로 채운다', () => {
+  const { ruleSet } = content();
+  const section = ruleSet.sections.find(s => s.category === 'TODAY' && s.section === 'SUMMARY')!;
+  section.maxItems = 2;
+  ruleSet.rules = ['같은 문장', '같은   문장', '다른 문장'].map((body, i) => ({
+    ...ruleSet.rules[0], category: section.category, section: section.section, ruleCode: 'T'+i, priority: 3-i,
+    isActive: true, isFallback: false, exclusiveGroup: null, expr: {}, templates: [{ variantNo: 1, title: '', body }],
+  }));
+  const report = buildReport(SAMPLE_CHART, ruleSet);
+  assert.deepEqual(codesOf(report, 'TODAY', 'SUMMARY'), ['T0', 'T2']);
+  assert.equal(report.trace[1].dropReason, 'DUPLICATE_TEXT');
+});
+
+test('궁합에서 이름 없는 나의 주격은 내가로 표시한다', () => {
+  assert.equal(render('{{aName|이가}}', { aName: '나' }), '내가');
+  assert.equal(render('{{aName|이가}}', { aName: '홍길동님' }), '홍길동님이');
+});

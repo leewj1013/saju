@@ -2,14 +2,15 @@ import type { ReactNode } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 
 export const C = {
-  ground: '#FEFEFE', // 로고 JPEG 바탕색과 같게. 흰 카드는 테두리로 구분
+  ground: '#F6F7F3',
+  brand: '#155C52',
   surface: '#FFFFFF',
-  ink: '#1B1F24',
-  ink2: '#4E5752',
+  ink: '#142E2C',
+  ink2: '#48615B',
   ink3: '#626A64', // 가장 어두운 바탕(tint)에서도 4.5:1 이상
   rule: '#D3D9D3',
   ruleSoft: '#E4E8E3',
-  tint: '#E9EDE8',
+  tint: '#E4EEEA',
   danger: '#B3261E',
 };
 
@@ -140,14 +141,14 @@ const s = StyleSheet.create({
   point: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
   pointText: { fontSize: 13, fontWeight: '600' },
   segmented: { flexDirection: 'row', backgroundColor: C.tint, borderRadius: 8, padding: 3, gap: 3 },
-  segment: { flex: 1, minHeight: 44, borderRadius: 6, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
+  segment: { flex: 1, minHeight: 44, borderRadius: 6, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 2 },
   segmentOn: { backgroundColor: C.surface, borderWidth: 1, borderColor: C.rule },
   segmentText: { fontSize: 15, color: C.ink2 },
   segmentTextOn: { color: C.ink, fontWeight: '600' },
   disabled: { opacity: 0.4 },
   pressed: { opacity: 0.7 },
-  button: { minHeight: 48, borderRadius: 8, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' },
-  primary: { backgroundColor: C.ink },
+  button: { minHeight: 48, borderRadius: 12, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' },
+  primary: { backgroundColor: C.brand },
   secondary: { backgroundColor: C.surface, borderWidth: 1, borderColor: C.rule },
   buttonDisabled: { opacity: 0.35 },
   buttonText: { fontSize: 16, fontWeight: '600' },

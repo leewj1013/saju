@@ -1,5 +1,6 @@
 // 룰 엔진 (PRD §5.5). 만세력 chart + RuleSet → 카테고리·섹션별 해석 문장. IO 없음.
-import { STEMS, STEM_KO, BRANCHES, BRANCH_KO, ELEMENTS, ELEMENT_KO } from '../engine/tables.ts';
+import { LABELS } from '../shared/labels.ts';
+export { LABELS };
 import { matchFacts } from '../engine/match.ts';
 import type { Relation } from '../engine/match.ts';
 
@@ -13,7 +14,7 @@ export type Rule = {
 };
 export type Section = { category: string; section: string; displayOrder: number; maxItems: number; titleKo: string };
 export type RuleSet = { version: string; sections: Section[]; conds: Record<string, Condition>; rules: Rule[] };
-export type DropReason = 'FALLBACK_SKIPPED' | 'EXCLUSIVE_GROUP' | 'MAX_ITEMS';
+export type DropReason = 'FALLBACK_SKIPPED' | 'EXCLUSIVE_GROUP' | 'MAX_ITEMS' | 'DUPLICATE_TEXT';
 
 // 키 순서 = 리포트 노출 순서
 export const CATEGORIES: Record<string, string> = {
@@ -28,23 +29,6 @@ export const MATCH_CATEGORIES: Record<string, { title: string; relations?: Relat
   MATCH_LOVE: { title: '연애 · 결혼', relations: ['PARTNER'] },
   MATCH_BOND: { title: '소통 · 함께 지내기', relations: ['FAMILY', 'FRIEND'] },
   MATCH_CONFLICT: { title: '갈등 포인트' },
-};
-
-// 엔진 코드 → 한글 (템플릿 |ko 필터). 12운성의 병·사·묘는 천간·지지 표기와 같은 글자라 겹쳐도 된다
-export const LABELS: Record<string, string> = {
-  ...Object.fromEntries(STEMS.map((s, i) => [s, STEM_KO[i]])),
-  ...Object.fromEntries(BRANCHES.map((b, i) => [b, BRANCH_KO[i]])),
-  ...Object.fromEntries(ELEMENTS.map((e, i) => [e, ELEMENT_KO[i]])),
-  BIGYEON: '비견', GEOBJAE: '겁재', SIKSIN: '식신', SANGGWAN: '상관', PYEONJAE: '편재',
-  JEONGJAE: '정재', PYEONGWAN: '편관', JEONGGWAN: '정관', PYEONIN: '편인', JEONGIN: '정인',
-  BIGEOP: '비겁', SIKSANG: '식상', JAESEONG: '재성', GWANSEONG: '관성', INSEONG: '인성',
-  JANGSAENG: '장생', MOKYOK: '목욕', GWANDAE: '관대', GEONROK: '건록', JEWANG: '제왕', SOE: '쇠',
-  JEOL: '절', TAE: '태', YANG: '양', YANGIN: '양인',
-  VERY_WEAK: '극신약', WEAK: '신약', BALANCED: '중화', STRONG: '신강', VERY_STRONG: '극신강',
-  FORWARD: '순행', BACKWARD: '역행', M: '남성', F: '여성',
-  PARTNER: '연인', FAMILY: '가족', FRIEND: '친구 · 동료',
-  TODAY_GREAT: '기운이 잘 따르는 날', TODAY_GOOD: '흐름이 좋은 날', TODAY_FAIR: '무난한 하루', TODAY_CARE: '한 박자 쉬어 갈 날',
-  EXCELLENT: '아주 잘 맞는 사이', GOOD: '서로 채워 주는 사이', FAIR: '맞춰 갈수록 편안해지는 사이', EFFORT: '차이를 알면 단단해지는 사이',
 };
 
 const OPS: Record<Operator, (a: any, b: any) => boolean> = {
@@ -88,7 +72,7 @@ export function render(text: string, ctx: object): string {
       else if (f === 'pct') v = `${Math.round(v * 100)}%`;
       else {
         const word = [v].flat().join(', ');
-        v = word + JOSA[f][hasBatchim(word) ? 0 : 1];
+        v = path === 'aName' && word === '나' && f === '이가' ? '내가' : word + JOSA[f][hasBatchim(word) ? 0 : 1];
       }
     }
     return [v ?? ''].flat().join(', ');
@@ -112,6 +96,11 @@ export function buildReport(chart: any, rs: RuleSet, name?: string) {
   return selectRules(ctx, rs, CATEGORIES, chartKey(chart), fill);
 }
 
+export function dailyAdvice(date: string, priority?: { label: string; actions: [string, string] }) {
+  if (!priority) return '';
+  return priority.actions[fnv1a(date + priority.label) % priority.actions.length] + '.';
+}
+
 /** 결과 화면용으로 점수 근거와 행동 조언을 붙인다. 룰 선택과 추적 결과는 그대로 둔다. */
 export function withTodayScoreReport(result: ReturnType<typeof buildReport>, chart: {
   today: { date: string; points: { label: string; tone: 'good' | 'care'; detail: string; actions: [string, string] }[] };
@@ -125,9 +114,7 @@ export function withTodayScoreReport(result: ReturnType<typeof buildReport>, cha
   const factors = { section: 'SCORE_FACTORS', title: '오늘 점수의 근거', items: points.map(p => ({ title: p.label, text: p.detail })) };
   if (advice?.items.length) {
     sections.splice(sections.indexOf(advice), 0, factors);
-    const priority = points[0]; // 종합 점수의 방향을 설명하는 첫 근거
-    const action = priority.actions[fnv1a(date + priority.label) % priority.actions.length];
-    advice.items = [{ title: '오늘 해볼 일', text: `${action}.` }];
+    advice.items = [{ title: '오늘 해볼 일', text: dailyAdvice(date, points[0]) }];
   } else {
     sections.push(factors);
   }
@@ -162,19 +149,24 @@ function selectRules(ctx: object, rs: RuleSet, titles: Record<string, string>, v
       .filter(r => r.isActive && r.category === sec.category && r.section === sec.section && evalExpr(r.expr, ctx, rs.conds))
       .sort((a, b) => b.priority - a.priority || leaves(b.expr).length - leaves(a.expr).length || (a.ruleCode < b.ruleCode ? -1 : 1));
     const hasSpecific = matched.some(r => !r.isFallback);
+    const usedTexts = new Set<string>();
     const usedGroups = new Set<string>();
     const items = [];
 
     for (const r of matched) {
-      const dropReason: DropReason | null = hasSpecific && r.isFallback ? 'FALLBACK_SKIPPED'
+      let dropReason: DropReason | null = hasSpecific && r.isFallback ? 'FALLBACK_SKIPPED'
         : r.exclusiveGroup && usedGroups.has(r.exclusiveGroup) ? 'EXCLUSIVE_GROUP'
         : items.length >= sec.maxItems ? 'MAX_ITEMS'
         : null;
+      const t = r.templates[fnv1a(variantKey + r.ruleCode) % r.templates.length];
+      const text: string = dropReason ? '' : fill(t.body);
+      const normalized = text.trim().replace(/\s+/g, ' ');
+      if (!dropReason && usedTexts.has(normalized)) dropReason = 'DUPLICATE_TEXT';
       trace.push({ category: sec.category, section: sec.section, ruleCode: r.ruleCode, priority: r.priority, selected: !dropReason, dropReason });
       if (dropReason) continue;
       if (r.exclusiveGroup) usedGroups.add(r.exclusiveGroup);
-      const t = r.templates[fnv1a(variantKey + r.ruleCode) % r.templates.length];
-      items.push({ ruleCode: r.ruleCode, variantNo: t.variantNo, isFallback: r.isFallback, title: fill(t.title), text: fill(t.body) });
+      usedTexts.add(normalized);
+      items.push({ ruleCode: r.ruleCode, variantNo: t.variantNo, isFallback: r.isFallback, title: fill(t.title), text });
     }
 
     let cat = categories.find(c => c.category === sec.category);

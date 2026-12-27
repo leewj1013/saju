@@ -1,28 +1,25 @@
+import { endSession } from './session';
 // 앱 공용: API 호출 · 기기 저장 · 입력 검증 · 표시용 코드표
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import KoreanLunarCalendar from 'korean-lunar-calendar';
 // 코드표와 라벨은 API 원본을 그대로 쓴다 (metro.config.js)
 import {
-  BRANCHES, BRANCH_ELEMENT, BRANCH_HANJA, ELEMENTS, ELEMENT_HANJA, HIDDEN, REGION_LON, STEMS, STEM_HANJA,
+  BRANCHES, BRANCH_ELEMENT, BRANCH_HANJA, ELEMENTS, ELEMENT_HANJA, HIDDEN, STEMS, STEM_HANJA,
 } from '../../../api/src/engine/tables.ts';
-import { LABELS } from '../../../api/src/rules/engine.ts';
+import { LABELS } from '../../../api/src/shared/labels.ts';
 
 export { ELEMENTS, ELEMENT_HANJA, LABELS };
 
 // 개발: 로컬 API. 웹 배포: API와 같은 도메인이라 빈 값(상대 경로). 앱 스토어 빌드는 EXPO_PUBLIC_API_URL을 반드시 지정
 export const API_URL = process.env.EXPO_PUBLIC_API_URL || (__DEV__ ? 'http://localhost:3000' : '');
 
-export type Gender = 'M' | 'F';
-export type Profile = {
-  name: string; gender: Gender; calendar: 'SOLAR' | 'LUNAR'; isLeapMonth: boolean;
-  birthDate: string; birthTime: string | null; regionCode: string;
-};
-export type Options = { jasiMode: 'UNIFIED' | 'SPLIT'; longitudeCorrection: boolean };
+import type { Profile, SajuOptions as Options, Chart } from '../../../api/src/shared/contracts.ts';
+export type { Profile, Options };
+export { DEFAULT_OPTIONS } from '../../../api/src/shared/contracts.ts';
+export type Gender = Profile['gender'];
 export type ReportItem = { title: string; text: string };
 export type Reading = {
   converted: { solarDate: string; lunar: { date: string; isLeapMonth: boolean } } | null; // null = 공유 링크에서 생년월일시 가림
   notices: { code: string; text: string }[];
-  chart: any;
+  chart: Chart;
   report: {
     ruleSetVersion: string;
     categories: { category: string; title: string; sections: { section: string; title: string; items: ReportItem[] }[] }[];
@@ -71,7 +68,8 @@ export async function fetchMe({ signal, strict = false }: { signal?: AbortSignal
     return null;
   }
 }
-export const logout = () => fetch(`${API_URL}/v1/auth/logout`, { method: 'POST', credentials: 'include' }).catch(() => {});
+export const logout = () => endSession(API_URL);
+export const revokeShares = () => api<void>('/v1/my-shares', { method: 'DELETE' });
 const googleLoginUrl = (returnTo: string) => `${API_URL}/v1/auth/google/start?returnTo=${encodeURIComponent(returnTo)}`;
 
 // Google은 앱 안 브라우저(웹뷰)에서 로그인을 막는다(403 disallowed_useragent). 국내는 카카오톡으로 링크를 여는 경우가 많다
@@ -132,6 +130,23 @@ async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!res.ok) throw new ReadingError(body?.errors ?? [{ field: null, code: 'SERVER_ERROR' }]);
   return body as T;
 }
+
+export function features() {
+  return api<{ google: boolean; archive: boolean }>('/v1/features');
+}
+
+export type CalendarDay = Chart['today'] & { advice: string };
+export const requestCalendar = (saved: Saved, month: string, signal: AbortSignal) => {
+  const { name: _, ...profile } = saved.profile;
+  return api<{ month: string; days: CalendarDay[] }>('/v1/calendar', {
+    method: 'POST', signal, body: JSON.stringify({ profile, options: saved.options, month }),
+  });
+};
+
+export type Forecast = ReturnType<typeof import('../../../api/src/engine/forecast.ts').forecast>;
+export const requestForecast = (saved: Saved, year: number, signal: AbortSignal) =>
+  api<Forecast>('/v1/forecast', { method: 'POST', signal,
+    body: JSON.stringify({ profile: saved.profile, options: saved.options, year }) });
 
 export const requestReading = (profile: Profile, options: Options, signal?: AbortSignal) =>
   api<Reading>('/v1/readings', { method: 'POST', body: JSON.stringify({ profile, options }), signal });
@@ -213,114 +228,8 @@ export const openMatchShare = (token: string, signal?: AbortSignal) =>
 
 export type MatchDraft = { a?: Person; b?: MatchPerson; relation: Relation };
 export type SavedMatch = { a: Person; b: MatchPerson; result: MatchResult };
-const DRAFT_KEY = 'saju.matchDraft';
-const MATCH_KEY = 'saju.lastMatch';
-async function readJson<T>(key: string): Promise<T | null> {
-  try {
-    const raw = await AsyncStorage.getItem(key);
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
-}
-export const loadMatchDraft = async (): Promise<MatchDraft> => (await readJson<MatchDraft>(DRAFT_KEY)) ?? { relation: 'PARTNER' };
-export const saveMatchDraft = (draft: MatchDraft) => AsyncStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
-export const loadMatch = () => readJson<SavedMatch>(MATCH_KEY);
-export const saveMatch = (saved: SavedMatch) => AsyncStorage.setItem(MATCH_KEY, JSON.stringify(saved));
-
-/** 서울 기준 오늘 날짜 YYYY-MM-DD. 기기에 저장된 결과의 오늘의 운세가 지난 날짜인지 판단할 때 쓴다 */
-export const seoulToday = () => new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
-
-// 비회원은 기기에 최근 1건만 보관 (PRD §3.3)
-const LAST_KEY = 'saju.lastReading';
-export const saveLast = (saved: Saved) => AsyncStorage.setItem(LAST_KEY, JSON.stringify(saved));
-/** 기기에 남은 결과 · 궁합 삭제: 비회원으로 새로 시작할 때 · 로그아웃할 때 (공용 기기에서 앞사람 정보가 남지 않게) */
-export const clearLast = () => AsyncStorage.multiRemove([LAST_KEY, DRAFT_KEY, MATCH_KEY]).catch(() => {});
-export async function loadLast(): Promise<Saved | null> {
-  try {
-    const raw = await AsyncStorage.getItem(LAST_KEY);
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
-}
-
-// ── 입력 검증 (PRD §7.1). 최종 판정은 서버가 하고, 여기서는 입력 중 안내만 한다
-const klc = new KoreanLunarCalendar();
-const RANGE_ERROR = '1900년 1월 1일부터 오늘까지 입력할 수 있습니다.';
-
-function lunarToSolar(y: number, m: number, d: number, leap: boolean): [number, number, number] | null {
-  if (!klc.setLunarDate(y, m, d, leap)) return null;
-  const s = klc.getSolarCalendar();
-  klc.setSolarDate(s.year, s.month, s.day);
-  const back = klc.getLunarCalendar();
-  return back.year === y && back.month === m && back.day === d && back.intercalation === leap ? [s.year, s.month, s.day] : null;
-}
-
-export const hasLeapMonth = (y: number, m: number) => y >= 1900 && m >= 1 && m <= 12 && klc.setLunarDate(y, m, 1, true);
-
-/** digits: YYYYMMDD 8자리 */
-export function checkDate(calendar: Profile['calendar'], leap: boolean, digits: string): { code?: string; error?: string; converted?: string } {
-  const y = +digits.slice(0, 4);
-  const m = +digits.slice(4, 6);
-  const d = +digits.slice(6, 8);
-  const notExist = { code: 'DATE_NOT_EXIST', error: '존재하지 않는 날짜입니다.' };
-  if (y < 1900) return { code: 'DATE_OUT_OF_RANGE', error: RANGE_ERROR };
-  if (m < 1 || m > 12 || d < 1) return notExist;
-
-  let solar: [number, number, number];
-  if (calendar === 'SOLAR') {
-    const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
-    if (d > days) return { code: 'DATE_NOT_EXIST', error: `${y}년 ${m}월은 ${days}일까지 있습니다.` };
-    solar = [y, m, d];
-  } else {
-    if (leap && !hasLeapMonth(y, m)) return { code: 'LEAP_MONTH_NOT_EXIST', error: `${y}년에는 윤${m}월이 없습니다. 평달로 바꿔 주세요.` };
-    const s = lunarToSolar(y, m, d, leap);
-    if (!s) {
-      return d === 30 && lunarToSolar(y, m, 29, leap)
-        ? { code: 'DATE_NOT_EXIST', error: `음력 ${y}년 ${leap ? '윤' : ''}${m}월은 29일까지 있습니다.` }
-        : notExist;
-    }
-    solar = s;
-  }
-
-  const today = new Date();
-  const t = Date.UTC(solar[0], solar[1] - 1, solar[2]);
-  if (t > Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())) return { code: 'DATE_OUT_OF_RANGE', error: RANGE_ERROR };
-
-  if (calendar === 'LUNAR') return { converted: `양력 ${solar[0]}년 ${solar[1]}월 ${solar[2]}일` };
-  klc.setSolarDate(y, m, d);
-  const l = klc.getLunarCalendar();
-  return { converted: `음력 ${l.year}년 ${l.month}월 ${l.day}일${l.intercalation ? ' (윤달)' : ''}` };
-}
-
-/** digits: HHMM 4자리 */
-export const checkTime = (digits: string) =>
-  +digits.slice(0, 2) > 23 || +digits.slice(2, 4) > 59 ? '00:00부터 23:59 사이로 입력해 주세요.' : undefined;
-
-// ── 지역 · 12지시
-const REGION_NAMES: Record<string, string> = {
-  '11': '서울특별시', '26': '부산광역시', '27': '대구광역시', '28': '인천광역시', '29': '광주광역시',
-  '30': '대전광역시', '31': '울산광역시', '36': '세종특별자치시', '41': '경기도', '51': '강원특별자치도',
-  '43': '충청북도', '44': '충청남도', '52': '전북특별자치도', '46': '전라남도', '47': '경상북도',
-  '48': '경상남도', '50': '제주특별자치도',
-};
-export const REGIONS = Object.entries(REGION_NAMES).map(([code, name]) => ({ code, name }));
-export const regionName = (code: string) => REGION_NAMES[code] ?? code;
-
-/** 현행 KST(동경 135°) 대비 경도 보정(분). 서울 −32 */
-export const correctionMin = (code: string) => Math.round(REGION_LON[code] * 4 - 540);
-export const formatMin = (m: number) => `${m < 0 ? '−' : '+'}${Math.abs(m)}분`;
-
-const mod = (a: number, n: number) => ((a % n) + n) % n;
-const hhmm = (min: number) => `${String(Math.floor(mod(min, 1440) / 60)).padStart(2, '0')}:${String(mod(min, 1440) % 60).padStart(2, '0')}`;
-
-/** 12지시 구간(벽시계 기준). 보정이 −32분이면 자시는 23:32–01:31 */
-export const hourSlots = (correction: number) =>
-  BRANCHES.map((b, i) => {
-    const start = 23 * 60 + i * 120 - correction;
-    return { label: `${LABELS[b]}시`, hanja: BRANCH_HANJA[i], range: `${hhmm(start)}–${hhmm(start + 119)}`, center: hhmm(start + 60) };
-  });
+export * from './storage';
+export * from './birth';
 
 // ── 결과 화면 표시용
 export const stemInfo = (code: string) => {
