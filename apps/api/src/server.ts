@@ -95,7 +95,8 @@ export function redactUrl(url: string) {
   // 공유 링크 · 맡긴 결과 토큰이 경로에 있는 주소
   const safePath = path.replace(/^(\/(?:v1\/share|v1\/match-shares|v1\/pending-saves|s|m)\/)[^/]+/, '$1[생략]');
   if (query === undefined) return safePath;
-  const hideQuery = safePath !== path || path.startsWith('/v1/auth/google/') || query.includes('claim=');
+  const hideQuery = safePath !== path || path.startsWith('/v1/auth/google/') || query.includes('claim=')
+    || path === '/v1/forecast' || path === '/v1/calendar';
   return `${safePath}?${hideQuery ? '[생략]' : query}`;
 }
 
@@ -151,6 +152,7 @@ export function buildServer({
   };
 
   app.addHook('onRequest', async (req, reply) => {
+    if (req.routeOptions.url === '/v1/forecast' || req.routeOptions.url === '/v1/calendar') reply.header('Cache-Control', 'no-store');
     reply.header('X-Content-Type-Options', 'nosniff');
     reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
     reply.header('X-Frame-Options', 'DENY');
@@ -256,7 +258,6 @@ export function buildServer({
     preHandler: limiter(rateLimitPerMin),
   }, async (req, reply) => {
     const { profile, options, month } = req.body as { profile: SajuInput; options: SajuOptions; month: string };
-    reply.header('Cache-Control', 'no-store');
     try {
       const days = calendarDays(profile, options, month, now()).map(day => ({
         ...day, advice: dailyAdvice(day.date, day.points[0]),
@@ -274,7 +275,6 @@ export function buildServer({
     preHandler: limiter(rateLimitPerMin),
   }, async (req, reply) => {
     const { profile, options, year } = req.body as { profile: SajuInput; options: SajuOptions; year: number };
-    reply.header('Cache-Control', 'no-store');
     try {
       return forecast(profile, options, year, now());
     } catch (e) {

@@ -6,6 +6,7 @@ import { CalendarGrid, Trend, fields, scoreOf, type Field } from '../components/
 import { loadLast, loadJournal, rememberResults, requestCalendar, seoulToday, updateDay, LABELS,
   type Saved, type Journal, type CalendarDay, type DayEntry } from '../lib/saju';
 import { useTodayRefresh } from '../lib/useTodayRefresh';
+import { forecastYears } from '../../../api/src/shared/forecastYears.ts';
 
 const keys = Object.keys(fields) as Field[];
 const dateLabel = (date: string) => Number(date.slice(5,7)) + '월 ' + Number(date.slice(-2)) + '일';
@@ -18,7 +19,7 @@ const guidance = {
 };
 
 export default function CalendarScreen() {
-  const { date: initial } = useLocalSearchParams<{ date?: string }>();
+  const { date: initial, field, from } = useLocalSearchParams<{ date?: string; field?: string; from?: string }>();
   const [saved, setSaved] = useState<Saved | null>();
   useFocusEffect(useCallback(() => {
     let active = true;
@@ -30,17 +31,17 @@ export default function CalendarScreen() {
     <Text style={s.title}>사주를 먼저 입력해 주세요</Text>
     <Button label="사주 입력하기" onPress={() => router.replace('/input?view=calendar')} />
   </View>;
-  return <Month saved={saved} initial={initial} />;
+  return <Month saved={saved} initial={initial} initialField={keys.find(k => k === field) ?? 'total'} fromReport={from === 'forecast'} />;
 }
 
-function Month({ saved, initial }: { saved: Saved; initial?: string }) {
+function Month({ saved, initial, initialField, fromReport }: { saved: Saved; initial?: string; initialField: Field; fromReport: boolean }) {
   const wide = useWindowDimensions().width >= 910;
   const [today, setToday] = useState(seoulToday);
   const birth = saved.reading.converted?.solarDate ?? '1900-01-01';
   const [date, setDate] = useState(() => initial && /^\d{4}-\d\d-\d\d$/.test(initial) &&
     initial >= birth && initial <= '2100-12-31' && Number.isFinite(Date.parse(initial)) &&
     new Date(initial).toISOString().slice(0,10) === initial ? initial : today);
-  const [field, setField] = useState<Field>('total');
+  const [field, setField] = useState<Field>(initialField);
   const [days, setDays] = useState<CalendarDay[]>([]);
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -121,6 +122,11 @@ function Month({ saved, initial }: { saved: Saved; initial?: string }) {
   }
   const disable = local === undefined || busy;
   return <ScrollView ref={scroll} style={s.screen} contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
+    {fromReport && router.canGoBack() ?
+      <Button variant="secondary" size="sm" label="보던 운세로 돌아가기" disabled={busy} onPress={() => router.back()} /> :
+      forecastYears(today).years.includes(y) && <Button variant="secondary" size="sm"
+        label={y + '년 ' + m + '월 운세 보기'} disabled={busy}
+        onPress={() => router.push({pathname:'/result',params:{view:'month',period:month}})} />}
     <View style={s.between}>
       <Text numberOfLines={1} style={[s.title, { flexShrink: 1 }]}>{saved.profile.name || '최근 사주'}의 운세</Text>
       <Button size="sm" variant="secondary" label={'내 기록 ' + records.length} disabled={disable} onPress={() => setSheet(true)} />
@@ -139,7 +145,7 @@ function Month({ saved, initial }: { saved: Saved; initial?: string }) {
             <Pressable accessibilityRole="button" style={s.arrow} onPress={() => select(today)}><Text style={s.link}>오늘</Text></Pressable>
           </View>
           <View style={s.tabs}>
-            {keys.map(k => <Pressable key={k} accessibilityRole="tab" accessibilityLabel={fields[k]} accessibilityState={{ selected: field === k }}
+            {keys.map(k => <Pressable key={k} accessibilityRole="tab" accessibilityLabel={fields[k]} aria-selected={field === k} accessibilityState={{ selected: field === k }}
               style={[s.tab, field === k && s.on]} onPress={() => setField(k)}>
               <Text style={[s.tabText, field === k && s.link]}>{fields[k]}</Text>
             </Pressable>)}

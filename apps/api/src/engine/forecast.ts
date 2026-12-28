@@ -1,117 +1,185 @@
-import { calculate, ganjiIdx, ganjiKo, mainStem, tenGod, SajuInputError } from './index.ts';
+import { prepare, ganjiIdx, ganjiKo, mainStem, tenGod, SajuInputError, decadeTimeline } from './index.ts';
+import { calendarSummary } from './calendarSummary.ts';
 import { ipchun, nextJeol, seoulOffset } from './calendar.ts';
-import { STEMS, BRANCHES, TEN_GOD_GROUPS } from './tables.ts';
+import { focusWords, partners, paceWords, situations, monthlyAdvice } from '../rules/forecastContent.ts';
+import { STEMS, BRANCHES, ELEMENTS, BRANCH_ELEMENT, TEN_GOD_GROUPS } from './tables.ts';
 import { LABELS } from '../shared/labels.ts';
 import type { SajuInput, SajuOptions } from '../shared/contracts.ts';
 import { tojeong } from './tojeong.ts';
+import { forecastYears } from '../shared/forecastYears.ts';
+import { balance, interactions, POLICY_VERSION, type Chart } from './forecastPolicy.ts';
+import { themes, topics, seasons, practices, roles, relationAdvice, emphasis, links, CONTENT_VERSION } from '../rules/forecastContent.ts';
 
 const terms = ['소한','입춘','경칩','청명','입하','망종','소서','입추','백로','한로','입동','대설'];
-const themes = [
-  ['협력과 독립', '함께할 일과 스스로 결정할 일을 가르는 힘이 중요합니다.', '주변의 속도에 휘둘리지 않도록 자신의 기준을 먼저 세워 보세요.'],
-  ['표현과 창작', '머릿속에 있던 생각을 눈에 보이는 결과로 옮길 때입니다.', '하고 싶은 이야기가 많아도 상대가 필요한 것부터 들려주세요.'],
-  ['결실과 관리', '시작한 일에서 실제로 무엇이 남았는지 돌아보는 흐름입니다.', '크기보다 꾸준히 관리할 수 있는 범위를 살펴보세요.'],
-  ['책임과 신뢰', '사람들이 기대하는 역할과 맡은 책임이 또렷해지는 흐름입니다.', '부탁을 받으면 기한과 권한까지 함께 확인하세요.'],
-  ['배움과 회복', '이미 가진 지식을 다시 읽고 익숙한 방식을 다듬기 좋습니다.', '준비가 길어지면 배운 내용을 한 번 직접 써 보세요.'],
-];
-// 절기별 상황과 월간의 십성에 맞는 실천을 조합한다.
-const seasons = [
-  '작년에 미뤄 둔 일 하나를 골라', '올해 꼭 해 보고 싶은 일을 정해', '새로 관심을 둔 분야에서',
-  '봄에 시작한 일을 돌아보며', '주변과 함께하는 일에서', '상반기에 공들인 일을 골라',
-  '하반기 계획을 세우며', '잠시 멈춰 두었던 일에서', '가을에 마무리할 일을 두고',
-  '남은 석 달을 계획하며', '연말을 앞두고', '한 해를 돌아보며',
-];
-const practices = [
-  '혼자 맡을 부분과 나눌 부분을 구분해 보세요.',
-  '생각을 사진이나 짧은 글로 남겨 보세요.',
-  '시간과 비용이 얼마나 들었는지 적어 보세요.',
-  '중요한 약속의 확인 날짜를 잡아 두세요.',
-  '경험이 있는 사람에게 한 가지를 물어보세요.',
-  '서로 도울 수 있는 부분을 찾아보세요.',
-  '작은 결과물부터 보여 주고 반응을 들어 보세요.',
-  '기대한 결과와 실제로 얻은 것을 비교해 보세요.',
-  '완료 기준을 한 줄로 적어 보세요.',
-  '다시 참고할 만한 자료를 추려 보세요.',
-];
-// 분야별로 타고난 성향, 연간 주제에 따른 실천, 주의점을 구분한다.
-const topics = [
-  {
-    title: '재물운', group: 2, strong: '시간과 비용을 실제 성과에 연결하는 데 관심이 큰 편입니다.', soft: '돈의 흐름을 눈에 보이게 기록할 때 선택 기준을 잡기 쉽습니다.',
-    actions: ['공동 경비는 모임 전에 각자 부담할 범위를 정해 보세요.', '취미에 든 재료비와 시간을 함께 기록해 보세요.', '지난달 예상과 실제로 남은 금액의 차이를 확인하세요.', '매달 같은 날 나가는 비용을 달력에 모아 보세요.', '결제 내역에서 잘 모르는 항목 한 가지를 찾아보세요.'],
-    caution: '한 번의 큰 지출만큼 반복되는 작은 지출도 살펴보세요.',
-  },
-  {
-    title: '애정운', group: 1, strong: '생각과 감정을 솔직하게 나누는 순간에 친밀감을 느끼기 쉽습니다.', soft: '말보다 작은 배려로 마음을 전하는 자신을 발견할 수 있습니다.',
-    actions: ['서로 따로 보내고 싶은 시간부터 물어보세요.', '고마웠던 장면을 구체적으로 묘사해 보세요.', '비용보다 두 사람이 좋아하는 경험을 중심으로 약속을 잡아 보세요.', '기다리게 될 때에는 먼저 짧은 연락을 남겨 보세요.', '상대가 요즘 빠져 있는 것에 대해 질문해 보세요.'],
-    caution: '답장이 늦을 때 혼자 결론을 내리기보다 상대의 사정을 먼저 들어 보세요.',
-  },
-  {
-    title: '결혼운', group: 3, strong: '서로의 약속을 분명하게 정할 때 함께할 미래가 편안해집니다.', soft: '작은 생활 습관부터 맞춰 가는 과정에서 서로의 기대를 알아갈 수 있습니다.',
-    actions: ['집안일을 누가 맡고 언제 바꿀지 이야기해 보세요.', '함께 살고 싶은 하루의 모습을 각자 그려 보세요.', '공동생활비와 각자 자유롭게 쓸 몫을 구분해 보세요.', '가족 행사와 휴일을 보내는 방식을 미리 의논하세요.', '의견이 다를 때 대화를 다시 시작할 신호를 정해 보세요.'],
-    caution: '결혼 시기를 단정하기보다 두 사람이 원하는 생활이 맞는지 확인하세요.',
-  },
-  {
-    title: '직업운', group: 3, strong: '책임과 평가 기준이 또렷한 환경에서 집중하기 쉽습니다.', soft: '일의 순서와 방법을 직접 정해 볼 여지가 동기가 될 수 있습니다.',
-    actions: ['함께 일할 사람과 업무의 경계를 맞춰 보세요.', '최근 해결한 문제를 짧은 사례로 정리해 보세요.', '성과를 보여 줄 수 있는 전후 차이를 기록하세요.', '상사나 동료와 이번 분기의 우선순위를 맞춰 보세요.', '관심 직무에 필요한 기술 한 가지를 골라 실습해 보세요.'],
-    caution: '직함과 실제로 맡게 될 일 사이에 차이가 있는지 살펴보세요.',
-  },
-  {
-    title: '사업운', group: 1, strong: '새로운 제안이나 시제품으로 반응을 얻는 과정에서 강점이 드러납니다.', soft: '익숙한 고객의 불편을 하나씩 줄이는 방식이 잘 맞을 수 있습니다.',
-    actions: ['협업 전에 각자 책임질 결과물을 적어 보세요.', '시제품을 보여 주고 가장 불편했던 점을 물어보세요.', '상품별로 들어가는 시간과 비용을 나란히 비교해 보세요.', '반복 문의에 대한 응대 순서를 정리하세요.', '다시 찾아온 고객에게 돌아온 이유를 들어 보세요.'],
-    caution: '좋은 반응이 실제 주문으로 이어지는지도 따로 확인하세요.',
-  },
-  {
-    title: '친구·대인관계', group: 0, strong: '비슷한 관심사를 나누는 사람들과 함께할 때 활력을 얻기 쉽습니다.', soft: '넓은 모임보다 한 사람과 나누는 깊은 대화가 편할 수 있습니다.',
-    actions: ['늘 모임을 준비하는 사람과 역할을 나눠 보세요.', '친구에게 평소 좋아하는 활동을 함께하자고 제안해 보세요.', '서로 부담 없는 만남의 장소를 골라 보세요.', '지키기 어려운 약속이라면 대안을 먼저 건네 보세요.', '조언이 필요한지 그저 들어 주길 바라는지 물어보세요.'],
-    caution: '친하다는 이유로 상대의 동의를 건너뛰지 마세요.',
-  },
-  {
-    title: '건강운', group: 4, strong: '조용히 쉬는 시간을 확보할 때 하루의 리듬을 돌아보기 좋습니다.', soft: '바쁜 날에도 쉴 틈을 의식적으로 남겨 두는 것이 주제입니다.',
-    actions: ['가까운 사람과 부담 없는 산책 시간을 정해 보세요.', '하루를 마치며 기분이 좋았던 순간을 적어 보세요.', '휴식에 쓰고 싶은 시간을 먼저 일정표에 남겨 보세요.', '연달아 잡은 일정 사이에 잠시 멈출 여유를 두세요.', '하루 중 가장 편안했던 시간대를 기록해 보세요.'],
-    caution: '생활 습관을 돌아보는 풀이입니다. 증상이나 질병 위험을 판단할 수 없습니다.',
-  },
-];
-
+const monthlyFields = [
+  ['wealth','재물운'], ['love','애정운'], ['work','직업운'], ['social','친구·대인관계'], ['health','건강운'],
+] as const;
 function wall(ms: number) {
   return new Date(ms + seoulOffset(ms)).toISOString().slice(0, 16).replace('T', ' ');
 }
 
+const pillar = (idx: number) => ({ stem: STEMS[idx % 10], branch: BRANCHES[idx % 12] });
+const positions: Record<string,string> = { year: '연주', month: '월주', day: '일주', hour: '시주', decade: '대운', annual: '세운', monthly: '월운' };
+const describe = (hit: ReturnType<typeof interactions>[number]) =>
+  hit.positions.map(k => positions[k]).join('·') + ' ' + hit.kind;
+
+// 대운 시작과 끝은 반올림한 대운수가 아닌 엔진의 실제 교체 시각으로 비교한다.
+export function segments(chart: Chart, start: number, end: number) {
+  const list = chart.daewoon.list;
+  const { starts, limit, indexAt } = decadeTimeline(list);
+  const cuts = [start, ...[...starts,limit].filter(t => t > start && t < end), end];
+  return cuts.slice(0,-1).map((t,i) => {
+    const idx = indexAt(t);
+    const decade = idx < 0 ? null : list[idx];
+    return { start: wall(t), end: wall(cuts[i+1]), decade, label: decade ? decade.ganjiKo + ' 대운' :
+      t < starts[0] ? '첫 대운 전' : '대운 계산 범위 밖' };
+  });
+}
+
+function readingMode(candidates: ReturnType<typeof balance>['candidates'], elements: string[]): keyof typeof emphasis {
+  if (!candidates) return 'neutral';
+  const main = elements.includes(candidates.yong);
+  const helper = elements.includes(candidates.hui);
+  if (elements.includes(candidates.gi)) return main || helper ? 'mixed' : 'gi';
+  return main ? 'yong' : helper ? 'hui' : 'neutral';
+}
+
 export function forecast(profile: SajuInput, options: SajuOptions, year: number, now: number) {
-  const current = new Date(now + seoulOffset(now)).getUTCFullYear();
-  if (!Number.isInteger(year) || year < current || year > current + 1)
+  const date = new Date(now + seoulOffset(now)).toISOString().slice(0, 10);
+  if (!forecastYears(date).years.includes(year))
     throw new SajuInputError([{ field: 'year', code: 'YEAR_OUT_OF_RANGE' }]);
-  const { chart, converted } = calculate(profile, options, now);
+  const { reading: { chart, converted }, daily } = prepare(profile, options, now);
+  const birth = Date.parse(converted.solarDate);
+  if (birth >= Date.UTC(year+1,0,1)) throw new SajuInputError([{ field: 'year', code: 'BEFORE_BIRTH' }]);
   const dm = STEMS.indexOf(chart.dm.stem);
-  const db = BRANCHES.indexOf(chart.pillars.day!.branch);
-  const period = (index: number) => {
-    const branch = index % 12;
-    const front = tenGod(dm, index % 10)[0];
-    const back = tenGod(dm, mainStem(branch))[0];
-    const clash = Math.abs(db - branch) === 6;
-    const combine = (db + branch) % 12 === 1;
+  const base = balance(chart);
+  const natal = interactions(chart.pillars);
+  const label = (key: string) => LABELS[key];
+  const candidates = base.candidates;
+  const explanation = candidates
+    ? '억부 기준 후보 · 용신 ' + label(candidates.yong) + ' · 희신 ' + label(candidates.hui) + ' · 기신 ' + label(candidates.gi)
+    : chart.meta.hourKnown ? '중화 범위라 용신 후보를 정하지 않았습니다.' : '시주가 없어 용신 판정을 보류했습니다. 대운 전환은 추정 시점입니다.';
+  const origin = {
+    ...base, relations: natal.map(describe), explanation,
+    summary: chart.dm.nameKo + ' 일간 · ' + label(base.strength.band) + ' · ' + base.dominant.map(label).join('·') + ' 비중이 가장 큼',
+    distribution: ELEMENTS.map(e => label(e) + ' ' + Math.round(base.ratios[e] * 100) + '%').join(' · '),
+  };
+  const period = (index: number, start: number, end: number, seunYear: number, monthly = false) => {
+    const [front, stemGod] = tenGod(dm, index % 10);
+    const [back, branchGod] = tenGod(dm, mainStem(index % 12));
+    const annualIdx = (seunYear - 4) % 60;
+    const annualGroup = tenGod(dm, annualIdx % 10)[0];
+    const focus = monthly ? 'monthly' : 'annual';
+    const parts = { ...chart.pillars, annual: pillar(annualIdx), monthly: monthly ? pillar(index) : null };
+    const hits = interactions(parts, focus);
+    const elements = [ELEMENTS[Math.floor((index % 10) / 2)], ELEMENTS[BRANCH_ELEMENT[index % 12]]];
+    const mode = readingMode(candidates, elements);
+    const hit = hits.find(h => h.positions.includes('day')) ?? hits.find(h => h.positions.includes('annual') && monthly) ?? hits[0];
+    const timing = segments(chart, start, end).map(({ start, end, decade, label: name }) => {
+      const linksToLuck = decade ? interactions({ decade, annual: parts.annual, monthly: parts.monthly }, 'decade') : [];
+      const decadeGroup = decade ? TEN_GOD_GROUPS.indexOf(decade.stemGroup) : null;
+      const context = [
+        decadeGroup === null ? name : name + '의 ' + themes[decadeGroup][0],
+        ganjiKo(annualIdx) + '년의 ' + themes[annualGroup][0],
+        ...(monthly ? [ganjiKo(index) + '월의 ' + themes[front][0]] : []),
+      ].join(' → ');
+      const parent = monthly ? annualGroup : decadeGroup;
+      const primary = linksToLuck.find(h => h.positions.includes(focus) && h.kind !== hit?.kind);
+      const advice = primary ? relationAdvice[primary.kind] : parent === null ? '' : links[(front - parent + 5) % 5];
+      return { start, end, name, context, advice, relations: linksToLuck.map(describe), group: decadeGroup };
+    });
+    const count = chart.ss.count[stemGod];
+    const tone = count >= 2 ? '원국에서 이미 두드러진 ' + label(stemGod) + '의 성향이 한층 강조됩니다.'
+      : count === 1 ? '원국에도 있는 ' + label(stemGod) + '의 성향이 다시 드러나는 시기입니다.'
+      : '원국에 드러나지 않았던 ' + label(stemGod) + '의 역할을 경험하는 시기로 풀이합니다.';
+    const added = base.missing.filter(e => elements.includes(e));
     return {
-      ganji: ganjiKo(index), front, back, title: themes[front][0],
-      basis: chart.dm.nameKo + ' 일간 · 천간 ' + LABELS[TEN_GOD_GROUPS[front]] + ' · 지지 ' + LABELS[TEN_GOD_GROUPS[back]],
-      text: themes[front][1] + ' ' + themes[back][2],
-      relation: clash ? '일지와 충을 이루어 일정이나 역할이 바뀔 때 여유를 두는 편이 좋습니다.'
-        : combine ? '일지와 합을 이루어 함께할 사람과 마음을 맞추는 과정에 의미가 있습니다.' : '',
+      ganji: ganjiKo(index), front, back, stemGod, branchGod, title: roles[stemGod][0],
+      start: wall(start), end: wall(end), seunYear, mode, timing, relations: hits.map(describe),
+      basis: chart.dm.nameKo + ' 일간 · 천간 ' + label(stemGod) + ' · 지지 정기 ' + label(branchGod) + ' · 오행 ' + elements.map(label).join('·'),
+      text: tone + ' ' + roles[stemGod][1] + ' ' + themes[back][front === back ? 1 : 2],
+      added: added.map(label),
+      balanceAdvice: emphasis[mode],
+      relation: hit ? describe(hit) + ' · ' + relationAdvice[hit.kind] : '',
     };
   };
-  const annual = period((year - 4) % 60);
+  const annual = period((year - 4) % 60, ipchun(year)[0], ipchun(year + 1)[0], year);
+  const comparison = { selected: calendarSummary(year,birth,daily), previous: calendarSummary(year-1,birth,daily) };
+  const seenAdvice = new Set<string>();
   const months = terms.map((term, i) => {
     const [start, branch] = nextJeol(Date.UTC(year, i, 1));
     const y = start < ipchun(year)[0] ? year - 1 : year;
     const idx = ganjiIdx(((y - 4) * 2 + 2 + (branch + 10) % 12) % 10, branch);
-    const flow = period(idx);
-    return { ...flow, month: i + 1, term, start: wall(start), end: wall(nextJeol(start)[0]),
+    const flow = period(idx, start, nextJeol(start)[0], y, true);
+    const summary = comparison.selected.months[i];
+    const stats = summary ? {
+      score: summary.total.average, days: summary.days, peak: summary.total.peak,
+      fields: monthlyFields.map(([key,title]) => {
+        const topic = topics.find(t => t.title === title)!;
+        const active = topic.group === flow.front || topic.group === flow.back;
+        const primary = topic.actions[active ? flow.front : flow.back];
+        const text = seenAdvice.has(primary) ? monthlyAdvice[key][i] : primary;
+        seenAdvice.add(text);
+        return { key, title, score: summary[key].average, active, text };
+      }),
+    } : null;
+    return { ...flow, month: i + 1, term, stats,
       action: seasons[i] + ' ' + practices[flow.front + (idx % 2) * 5] };
   });
   const areas = topics.map(topic => {
     const group = TEN_GOD_GROUPS[topic.group];
     const count = chart.ss.group[group];
-    return { title: topic.title, basis: '원국 ' + LABELS[group] + ' ' + count + '개 · ' + year + '년 ' + LABELS[TEN_GOD_GROUPS[annual.front]],
-      trait: count >= 2 ? topic.strong : topic.soft, action: topic.actions[annual.front], caution: topic.caution,
-      months: months.filter(m => m.front === topic.group || m.back === topic.group).map(m => m.month) };
+    const active = annual.timing.filter(t => t.group === topic.group);
+    const overlap = active.length > 0 && [annual.front, annual.back].includes(topic.group);
+    const context = overlap ? active.map(t => t.name).join('·') + '과 세운에 ' + label(group) + ' 기운이 겹칩니다.'
+      : active.length ? active.map(t => t.name).join('·') + '에서 ' + label(group) + ' 기운이 이어집니다.' : '';
+    const related = months.filter(m => m.stats && (m.front === topic.group || m.back === topic.group));
+    const action = topic.actions[annual.front === topic.group ? annual.back : annual.front];
+    const used = new Set([action]);
+    const half = (start: number) => {
+      const range = months.slice(start,start+6).filter(m => m.stats);
+      const matches = related.filter(m => range.includes(m));
+      const selected = matches[0] ?? range[0];
+      if (!selected) return '출생 전 기간입니다.';
+      const intro = matches.length ? matches.map(m => m.month + '월').join('·') + '에 ' + label(group) + ' 기운이 나타납니다.'
+        : '기존 흐름을 점검하는 데 초점을 맞춰 보세요.';
+      const other = selected.front === topic.group ? selected.back : selected.front;
+      const advice = [other,selected.front,selected.back,annual.back,0,1,2,3,4]
+        .map(i => topic.actions[i]).find(a => !used.has(a))!;
+      used.add(advice);
+      return intro + ' ' + advice;
+    };
+    const field = monthlyFields.find(([,title]) => title === topic.title);
+    const ranked = related.map(m => ({
+      month: m.month, score: m.stats!.fields.find(f => f.title === topic.title)?.score ?? m.stats!.score,
+    })).sort((a,b) => b.score - a.score);
+    const watch = ranked.length && ranked[0].score > ranked.at(-1)!.score ? ranked.at(-1) : undefined;
+    return { title: topic.title, basis: '원국 ' + label(group) + ' ' + count + '개 · 세운 ' + label(TEN_GOD_GROUPS[annual.front]) + '·' + label(TEN_GOD_GROUPS[annual.back]),
+      trait: count >= 2 ? topic.strong : topic.soft, action, caution: topic.caution,
+      outlook: context || ([annual.front,annual.back].includes(topic.group)
+        ? '세운에 ' + label(group) + ' 기운이 들어와 이 분야를 직접 살필 때입니다.'
+        : '세운의 중심은 ' + themes[annual.front][0] + '입니다. 이 분야는 월별 흐름에 맞춰 조정해 보세요.'),
+      first: half(0), second: half(6), opportunity: ranked[0]?.month, cautionMonth: watch?.month, field: field?.[0] ?? 'total' as const, scoreLabel: field?.[1] ?? '종합',
+      situations: situations[topic.title] ?? {}, months: related.map(m => m.month) };
   });
-  return { year, annual: { ...annual, start: wall(ipchun(year)[0]), end: wall(ipchun(year + 1)[0]) },
+  const previous = tenGod(dm, (year - 5) % 10)[0];
+  const ordered = months.filter(m => m.stats).sort((a,b) => b.stats!.score - a.stats!.score);
+  const halves = [0,6].map(start => {
+    const range = months.slice(start,start+6).filter(m => m.stats);
+    if (!range.length) return null;
+    const key = ordered.find(m => range.includes(m))!;
+    return { month: key.month, text: key.month + '월의 주제는 ‘' + key.title + '’입니다. ' + key.action };
+  });
+  const overview = {
+    keywords: [focusWords[annual.front], annual.front === annual.back ? '집중' : focusWords[annual.back], paceWords[annual.mode]],
+    comparison: previous === annual.front
+      ? (year - 1) + '년에 이어 중심 주제는 ‘' + themes[previous][0] + '’입니다. 새 계획을 세우기 전에 지난 경험에서 이어 갈 일 한 가지를 골라 보세요.'
+      : (year - 1) + '년의 주제는 ‘' + themes[previous][0] + '’, ' + year + '년의 주제는 ‘' + themes[annual.front][0] + '’입니다. '
+        + (annual.timing.some(t => t.advice === links[(annual.front - previous + 5) % 5])
+          ? '지난해에 쌓은 경험 중 올해의 주제에 맞는 사례를 하나 골라 보세요.' : links[(annual.front - previous + 5) % 5]),
+    partner: partners[annual.back], halves, opportunity: ordered[0]?.month,
+    caution: ordered.length && ordered[0].stats!.score > ordered.at(-1)!.stats!.score ? ordered.at(-1)?.month : undefined,
+  };
+  return { year, policyVersion: POLICY_VERSION, contentVersion: CONTENT_VERSION, origin, annual, overview, comparison,
     months, areas, tojeong: tojeong(year, converted.lunar), hourKnown: chart.meta.hourKnown };
 }

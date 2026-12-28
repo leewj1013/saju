@@ -169,7 +169,7 @@ export default function ArchiveScreen() {
                   </View>
                   <Text style={st.meta}>{date} · {regionName(p.regionCode)}</Text>
                   <Text style={st.body}>
-                    {p.dayPillar}일주 · {p.currentDaewoon ? `지금 ${p.currentDaewoon} 대운` : '대운 시작 전'}
+                    {p.dayPillar}일주 · {p.currentDaewoon ? `지금 ${p.currentDaewoon} 대운` : '현재 대운 정보 없음'}
                   </Text>
                 </Pressable>
 

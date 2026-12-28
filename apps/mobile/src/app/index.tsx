@@ -1,4 +1,5 @@
 import { views } from '../components/ForecastPanel';
+import { forecastYears } from '../../../api/src/shared/forecastYears.ts';
 import { useCallback, useState } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -62,6 +63,7 @@ export default function Home() {
   const next = favorites.find(k => k >= date);
   const notes = Object.values(journal).filter(v => v.note).length;
   const d = new Date(date);
+  const { defaultYear, current: thisYear, years } = forecastYears(date);
   const today = last?.reading.chart.today;
   const current = today?.date === date && typeof today.score === 'number';
   const open = (view: string) => {
@@ -127,7 +129,8 @@ export default function Home() {
       </View>
       <View style={[s.heading, compact && { marginTop: 18 }]}>
         <Text accessibilityRole="header" style={s.h2}>한 해의 운세</Text>
-        <Text style={s.hint}>{d.getUTCFullYear()} · {d.getUTCFullYear()+1}년</Text>
+          <Text style={s.hint}>{defaultYear}년{defaultYear > thisYear ? ' 신년운세' :
+            years.includes(thisYear + 1) ? ' · 내년 미리보기' : years.includes(thisYear - 1) ? ' · 지난해 돌아보기' : ''}</Text>
       </View>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: compact ? 10 : 18 }}>
         {views.map(([key, title]) =>

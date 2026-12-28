@@ -260,6 +260,8 @@ test('로그에서 가리는 주소: 로그인 콜백 · 시작, 맡긴 결과 �
   assert.equal(redactUrl('/m/tok123?utm=x'), '/m/[생략]?[생략]');
   assert.equal(redactUrl('/v1/match-shares'), '/v1/match-shares');
   assert.equal(redactUrl('/v1/readings'), '/v1/readings');
+  assert.equal(redactUrl('/v1/forecast?year=2027'), '/v1/forecast?[생략]');
+  assert.equal(redactUrl('/v1/calendar?month=2027-01'), '/v1/calendar?[생략]');
   assert.equal(redactUrl('/input?for=b'), '/input?for=b');
 });
 

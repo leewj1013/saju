@@ -167,13 +167,13 @@ test('IP당 분당 요청 제한', async () => {
 test('연간 풀이 API의 연도·생일 검증과 개인정보 캐시 방지', async () => {
   const app = server();
   const post = (payload: object) => app.inject({ method: 'POST', url: '/v1/forecast', payload });
-  const result = await post({ ...body(), year: 2027 });
+  const result = await post({ ...body(), year: 2026 });
   assert.equal(result.statusCode, 200);
   assert.equal(result.headers['cache-control'], 'no-store');
   assert.doesNotMatch(result.body, /홍길동|1990-01-01/);
   assert.equal(result.json().months.length, 12);
-  assert.equal(result.json().areas.length, 7);
-  for (const payload of [body(), { ...body(), year: 2028 }, { ...body(), year: 2025 },
+  assert.equal(result.json().areas.length, 10);
+  for (const payload of [body(), { ...body(), year: 2027 }, { ...body(), year: 2028 }, { ...body(), year: 2025 },
     { ...body({ birthDate: '1990-02-30' }), year: 2026 }]) {
     assert.equal((await post(payload)).statusCode, 400);
   }
@@ -215,4 +215,21 @@ test('윤년과 출생월 경계 및 잘못된 월 처리', async () => {
     assert.equal((await month(invalid)).statusCode, 400);
   }
   await app.close();
+});
+test('신년·캘린더 요청은 형식 오류와 호출 제한에도 캐시를 금지한다', async () => {
+  for (const url of ['/v1/calendar','/v1/forecast']) {
+    const app = server(1);
+    try {
+      const invalid = await app.inject({method:'POST',url,payload:{}});
+      assert.equal(invalid.statusCode,400);
+      assert.equal(invalid.headers['cache-control'],'no-store');
+      const payload = url === '/v1/forecast' ? {...body(),year:2026} : {...body(),month:'2026-09'};
+      for (const status of [200,429]) {
+        const response = await app.inject({method:'POST',url,payload});
+        assert.equal(response.statusCode,status);
+        assert.equal(response.headers['cache-control'],'no-store');
+        assert.doesNotMatch(response.body,/홍길동|1990-01-01|14:30:00/);
+      }
+    } finally { await app.close(); }
+  }
 });

@@ -11,7 +11,7 @@ import {
 
 import { scoreDay } from './today.ts';
 
-export const ENGINE_VERSION = '1.1.0';
+export const ENGINE_VERSION = '1.1.1';
 
 import type { SajuInput, SajuOptions } from '../shared/contracts.ts';
 export type { SajuInput, SajuOptions } from '../shared/contracts.ts';
@@ -26,7 +26,15 @@ export class SajuInputError extends Error {
 }
 
 const PILLARS = ['year', 'month', 'day', 'hour'] as const;
-const YEAR = 365.2422 * DAY;
+export const YEAR = 365.2422 * DAY;
+
+// 원국, 일진과 연간 보고서 모두 대운 시작은 포함하고 마지막 대운 종료는 제외한다.
+export function decadeTimeline(list: {startAt: string}[]) {
+  const starts = list.map(d => Date.parse(d.startAt));
+  const limit = starts.at(-1)! + 10 * YEAR;
+  const indexAt = (instant: number) => instant >= limit ? -1 : starts.findLastIndex(start => start <= instant);
+  return { starts, limit, indexAt };
+}
 
 const mod = (a: number, n: number) => ((a % n) + n) % n;
 const element = (stem: number) => Math.floor(stem / 2);
@@ -112,7 +120,7 @@ export function calendarDays(input: SajuInput, options: SajuOptions, month: stri
   return days;
 }
 
-function prepare(input: SajuInput, options: SajuOptions, asOf: number) {
+export function prepare(input: SajuInput, options: SajuOptions, asOf: number) {
   const { solar, dayMs, utc, lon, hourKnown } = validate(input, options, asOf);
   const notices: { code: string; text: string }[] = [];
 
@@ -247,7 +255,6 @@ function prepare(input: SajuInput, options: SajuOptions, asOf: number) {
   const target = forward ? nextJeol(utc) : lastJeol(utc);
   const startAgeExact = Math.abs(target[0] - utc) / DAY / 3;
   const monthIdx = ganjiIdx(monthStem, monthBranch);
-  const age = (asOf - utc) / YEAR;
   const daewoonList = Array.from({ length: 10 }, (_, i) => {
     const fromAge = startAgeExact + 10 * i;
     return {
@@ -255,7 +262,8 @@ function prepare(input: SajuInput, options: SajuOptions, asOf: number) {
       ...luck(mod(monthIdx + (forward ? i + 1 : -(i + 1)), 60)),
     };
   });
-  const cur = daewoonList.findLastIndex(d => d.fromAge <= age);
+  const timeline = decadeTimeline(daewoonList);
+  const cur = timeline.indexAt(asOf);
 
   const asOfYear = new Date(asOf + seoulOffset(asOf)).getUTCFullYear();
   const seunYear = asOf >= ipchun(asOfYear)[0] ? asOfYear : asOfYear - 1;
@@ -272,7 +280,7 @@ function prepare(input: SajuInput, options: SajuOptions, asOf: number) {
     const annual = mod(luckYear - 4, 60);
     const mb = lastJeol(noon)[1];
     const monthly = ganjiIdx(mod(annual * 2 + 2 + mod(mb - 2, 12), 10), mb);
-    const decade = daewoonList.findLastIndex(d => d.fromAge <= (noon - utc) / YEAR);
+    const decade = timeline.indexAt(noon);
     const idx = mod(Math.floor(start / DAY) + 2440588 + 49, 60);
     const base = {
       date: ymd(start), ...luck(idx),
@@ -337,7 +345,7 @@ function prepare(input: SajuInput, options: SajuOptions, asOf: number) {
         number: daewoonNumber(startAgeExact),
         startAgeExact,
         list: daewoonList,
-        current: cur < 0 ? null : { ...daewoonList[cur], yearsToNext: startAgeExact + 10 * (cur + 1) - age },
+        current: cur < 0 ? null : { ...daewoonList[cur], yearsToNext: ((timeline.starts[cur+1] ?? timeline.limit) - asOf) / YEAR },
       },
       seun: { ...seunList[1], list: seunList },
       today,

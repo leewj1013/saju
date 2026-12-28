@@ -6,23 +6,35 @@ const path = require('node:path');
 async function run() {
   const { buildServer } = await import('../../api/src/server.ts');
   const { loadRuleSet } = await import('../../api/src/rules/authoring.ts');
+  let now;
   const app = buildServer({
+    now: () => now,
     ruleSet: loadRuleSet(path.resolve(__dirname, '../../api/content'), 'test').ruleSet,
     webRoot: path.resolve(__dirname, '..', process.env.WEB_DIST || 'dist'),
     rateLimitPerMin: Infinity,
   });
   const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL || 'chrome' });
   try {
-    for (const width of [375, 1280]) {
-      const page = await browser.newPage({ viewport: { width, height: 820 } });
+    for (const width of [320, 375, 768, 1280]) {
+      const page = await browser.newPage({ viewport: { width, height: 820 }, timezoneId: width === 768 ? 'America/New_York' : 'Asia/Seoul' });
+      now = Date.parse('2026-12-28T12:00:00+09:00');
+      await page.clock.setFixedTime(now);
       page.setDefaultTimeout(6000);
       const errors = [];
+      let failForecastOnce = true;
       page.on('pageerror', e => errors.push(e.message));
       // 실제 앱의 라우팅·계산·해석을 사용하고 외부 계정과 운영 DB는 연결하지 않는다.
       await page.route('**/*', async route => {
         const request = route.request();
         const url = new URL(request.url());
         if (url.hostname !== 'localhost') return route.abort();
+        if (['/v1/forecast','/v1/calendar'].includes(url.pathname)) {
+          if (url.search || request.method() !== 'POST' || 'name' in request.postDataJSON().profile) errors.push('unnecessary profile data');
+          if (url.pathname === '/v1/forecast' && failForecastOnce) {
+            failForecastOnce = false;
+            return route.abort();
+          }
+        }
         const res = await app.inject({
           url: url.pathname + url.search, method: request.method(),
           headers: request.headers(), payload: request.postData() ?? undefined,
@@ -94,24 +106,94 @@ async function run() {
       await click('즐겨찾기 해제');
       await item('내 기록 0').waitFor();
       await click('홈으로');
+      await click('운세 캘린더');
+      await click('2026년 12월 운세 보기');
+      await page.getByText('운세를 불러오지 못했어요. 연결을 확인해 주세요.').waitFor();
+      await click('다시 시도');
+      await page.getByText(/2026년 12월.*대설부터/).waitFor();
+      await click('홈으로');
       await click('신년운세');
-      const nextYear = Number(new Intl.DateTimeFormat('en', { timeZone: 'Asia/Seoul', year: 'numeric' }).format(new Date())) + 1;
-      await click(nextYear + '년');
+      const nextYear = 2027;
       await page.getByText(new RegExp(nextYear + '년.*입춘 기준')).waitFor();
+      await click('내 사주와 풀이 근거 보기');
+      await page.getByText(/월지 가중치 적용/).waitFor();
+      await click('풀이 근거 접기');
+      await page.getByText('지난해와 달라진 점', { exact:true }).waitFor();
+      assert.equal(await page.getByRole('button', {name:/월 상세 보기$/}).count(),12);
       await check('annual');
+      await click('연도별 점수 비교');
+      await click('재물 연도 비교');
+      await check('comparison');
+      await click('2026년 2월 재물 최고점 날짜 보기');
+      await page.getByText('2026년 2월',{exact:true}).waitFor();
+      await page.getByRole('tab',{name:'재물',selected:true}).waitFor();
+      await page.getByText(/^재물 [0-9]+점$/).first().waitFor();
+      await click('보던 운세로 돌아가기');
+      await item('2026년 2월 재물 최고점 날짜 보기').waitFor();
+      await click('비교 접기');
       await click('2월 상세 보기');
       await page.getByText(/2월.*입춘부터/).waitFor();
+      await page.getByText('대운과 세운으로 본 이달', { exact: true }).waitFor();
+      await click('내 사주와 풀이 근거 보기');
+      await page.getByText(/지지 정기/).waitFor();
       await check('monthly');
+      const peak = page.getByRole('button', { name:/^2월 \d+일 · 최고점 날짜 보기$/ });
+      const dateLabel = (await peak.innerText()).split(' · ')[0];
+      await peak.click();
+      await page.getByText('2027년 2월', {exact:true}).waitFor();
+      await page.getByText(new RegExp('^' + dateLabel + ' · ..일$')).waitFor();
+      await click('보던 운세로 돌아가기');
+      await page.getByText(/2월.*입춘부터/).waitFor();
+      await click('직업운 최고점 날짜 보기');
+      await page.getByText(/^직업 [0-9]+점$/).first().waitFor();
+      await click('보던 운세로 돌아가기');
       await click('분야별 운세');
-      for (const topic of ['재물운','애정운','결혼운','직업운','사업운','친구·대인관계','건강운']) {
+      for (const topic of ['재물운','애정운','결혼운','직업운','사업운','친구·대인관계','건강운','학업·시험운','가족운','이동·변동운']) {
         await click(topic);
         await page.getByText(nextYear + '년 ' + topic, { exact: true }).waitFor();
+        if (topic === '직업운') {
+          await click('프리랜서');
+          await page.getByText(/착수 전 납품 범위/).waitFor();
+          await page.getByRole('button',{name:/^\d+월 직업운 최고점 날짜 보기$/}).click();
+          await page.getByText(/^직업 [0-9]+점$/).first().waitFor();
+          await click('보던 운세로 돌아가기');
+          await page.getByText(/착수 전 납품 범위/).waitFor();
+        }
       }
       await check('areas');
       await click('토정비결');
+      await page.getByText('음력 1월 · 첫 방향', {exact:true}).waitFor();
+      await page.getByText(/양력 2027-02-07 ~ 2027-03-07/).waitFor();
+      await click('음력 1월 캘린더 보기');
+      await page.getByText(/^2월 7일 · ..일$/).waitFor();
+      await click('보던 운세로 돌아가기');
+      await click('음력 12월 풀이');
+      await page.getByText('음력 12월 · 이어 갈 것', {exact:true}).waitFor();
+      await page.getByText(/내년에는 어디에 써 볼까요/).waitFor();
+      await click('2026년');
+      await page.getByText(/2026년 토정비결/).waitFor();
+      await page.getByText('음력 11월 · 갈무리', {exact:true}).waitFor();
+      await click('2027년');
+      await page.getByText('음력 1월 · 첫 방향', {exact:true}).waitFor();
       await click('괘 계산 근거 보기');
       await page.getByText(/상괘.*세는나이/).waitFor();
       await check('tojeong');
+      await click('신년운세');
+      await click('2026년');
+      await page.getByText(/2026년.*입춘 기준/).waitFor();
+      const resume = async date => {
+        now = Date.parse(date + 'T00:00:00+09:00');
+        await page.clock.setFixedTime(now);
+        await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      };
+      await resume('2027-01-01');
+      await page.getByText(/2027년.*입춘 기준/).waitFor();
+      await click('2026년 돌아보기');
+      await page.getByText(/2026년.*입춘 기준/).waitFor();
+      await resume('2027-03-01');
+      await page.getByText('2027년 올해의 운세', {exact:true}).waitFor();
+      await page.getByText(/2027년.*입춘 기준/).waitFor();
+      assert.equal(await item('2026년 돌아보기').count(), 0);
       await click('홈으로');
       await click('궁합');
       await click('상대 선택');

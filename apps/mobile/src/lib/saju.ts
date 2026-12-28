@@ -144,9 +144,11 @@ export const requestCalendar = (saved: Saved, month: string, signal: AbortSignal
 };
 
 export type Forecast = ReturnType<typeof import('../../../api/src/engine/forecast.ts').forecast>;
-export const requestForecast = (saved: Saved, year: number, signal: AbortSignal) =>
-  api<Forecast>('/v1/forecast', { method: 'POST', signal,
-    body: JSON.stringify({ profile: saved.profile, options: saved.options, year }) });
+export const requestForecast = (saved: Saved, year: number, signal: AbortSignal) => {
+  const { name: _, ...profile } = saved.profile;
+  return api<Forecast>('/v1/forecast', { method: 'POST', signal,
+    body: JSON.stringify({ profile, options: saved.options, year }) });
+};
 
 export const requestReading = (profile: Profile, options: Options, signal?: AbortSignal) =>
   api<Reading>('/v1/readings', { method: 'POST', body: JSON.stringify({ profile, options }), signal });

@@ -88,7 +88,7 @@ export function ResultBody({ saved, shared = false, claim = {}, onMatch, todayRe
 }) {
   const { chart, report } = saved.reading;
   const wide = useWindowDimensions().width >= 980;
-  const { view } = useLocalSearchParams<{ view?: string }>();
+  const { view, period } = useLocalSearchParams<{ view?: string; period?: string }>();
   const [tab, setTab] = useState<'today' | 'detail' | 'chart' | 'luck' | 'year'>(
     !shared && forecastLabel(view) ? 'year' : !shared && (view === 'detail' || view === 'chart' || view === 'luck') ? view : 'today'
   );
@@ -97,14 +97,14 @@ export function ResultBody({ saved, shared = false, claim = {}, onMatch, todayRe
     : undefined;
 
   return (
-    <ScrollView style={st.screen} contentContainerStyle={[st.column, st.narrow, wide && (tab === 'chart' || tab === 'today') && { maxWidth: 1060 }]}>
+    <ScrollView style={st.screen} contentContainerStyle={[st.column, st.narrow, wide && (tab === 'chart' || tab === 'today' || tab === 'year') && { maxWidth: 1060 }]}>
       <Header saved={saved} shared={shared} />
       <Segmented label="사주 결과 메뉴" value={tab} onChange={setTab} options={[
         { value: 'today', label: '오늘' }, { value: 'detail', label: '풀이' },
         { value: 'chart', label: '만세력' }, { value: 'luck', label: '대운' },
         ...(shared ? [] : [{ value: 'year' as const, label: '신년' }]),
       ]} />
-      {tab === 'year' && !shared && <ForecastPanel saved={saved} initial={view} />}
+      {tab === 'year' && !shared && <ForecastPanel saved={saved} initial={view} initialPeriod={period} />}
       {tab === 'today' && <View style={{ flexDirection: wide ? 'row' : 'column', gap: 16 }}>
         <View style={wide && st.grow}>
         <TodayCard chart={chart} advice={advice?.split(/(?<=[.!?])\s/)[0]} refreshFailed={todayRefreshFailed} />
@@ -619,7 +619,7 @@ function Luck({ chart }: { chart: Reading['chart'] }) {
                 <MiniCell info={branchInfo(d.branch)} />
               </View>
               <Text style={st.luckAge}>{age}세</Text>
-              <Text style={st.meta}>{new Date(d.startAt).getFullYear()}년~</Text>
+              <Text style={st.meta}>{new Date(Date.parse(d.startAt) + 9 * 3_600_000).getUTCFullYear()}년~</Text>
               <Text style={st.meta}>{LABELS[d.stemGroup]}·{LABELS[d.branchGroup]}</Text>
             </View>
           );
