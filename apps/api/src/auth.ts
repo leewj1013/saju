@@ -141,6 +141,15 @@ export function registerGoogleAuth(
     return { user: { userId } };
   });
 
+  // 회원 탈퇴: 즉시 완전 삭제. 모든 기기의 세션 · 보관함 · 공유 링크는 외래 키(ON DELETE CASCADE)로 함께 지워진다
+  app.delete('/v1/me', async (req, reply) => {
+    const userId = userIdOf(req);
+    if (!userId) return reply.code(401).send({ errors: [{ field: null, code: 'UNAUTHORIZED' }] });
+    db.prepare('DELETE FROM app_user WHERE user_id = ?').run(userId);
+    reply.clearCookie(SESSION_COOKIE, { ...cookieBase, path: '/' });
+    return reply.code(204).send();
+  });
+
   app.post('/v1/auth/logout', async (req, reply) => {
     const token = req.cookies[SESSION_COOKIE];
     if (token) db.prepare('DELETE FROM auth_session WHERE token_hash = ?').run(sha256(token));

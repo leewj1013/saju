@@ -69,6 +69,8 @@ export async function fetchMe({ signal, strict = false }: { signal?: AbortSignal
   }
 }
 export const logout = () => endSession(API_URL);
+/** 회원 탈퇴: 서버의 계정 · 보관함 · 공유 링크를 모두 지운다 */
+export const deleteAccount = () => api<void>('/v1/me', { method: 'DELETE' });
 export const revokeShares = () => api<void>('/v1/my-shares', { method: 'DELETE' });
 const googleLoginUrl = (returnTo: string) => `${API_URL}/v1/auth/google/start?returnTo=${encodeURIComponent(returnTo)}`;
 

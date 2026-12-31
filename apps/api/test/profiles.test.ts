@@ -354,3 +354,35 @@ test('공유 취소는 본인만, 만료 정리는 만료 시각부터 적용', 
   await app.close();
   db.close();
 });
+
+test('회원 탈퇴: 본인의 계정 · 모든 세션 · 보관함 · 공유 링크만 즉시 삭제', async () => {
+  const { app, db, loginAs } = setup();
+  const a = loginAs('a'), b = loginAs('b');
+  const tokens: string[] = [];
+  for (const headers of [a, b]) {
+    const saved = await app.inject({ method: 'POST', url: '/v1/profiles', payload: body(), headers });
+    const share = await app.inject({ method: 'POST', url: `/v1/profiles/${saved.json().profile.profileId}/share`, payload: { hideBirth: true }, headers });
+    tokens.push(share.json().token);
+    await app.inject({ method: 'POST', url: '/v1/match-shares', headers,
+      payload: { a: body(), b: body({ name: '다른 사람' }), relation: 'FAMILY', hideBirth: true } });
+  }
+  // a의 다른 기기 세션
+  db.prepare("INSERT INTO auth_session (token_hash, user_id, expires_at) SELECT 'other-device', user_id, '2099-01-01' FROM app_user WHERE provider_uid = 'a'").run();
+
+  const tables = ['app_user', 'auth_session', 'saju_profile', 'share_link', 'match_share'];
+  const counts = () => tables.map(t => db.prepare('SELECT 1 FROM ' + t).all().length);
+  assert.deepEqual(counts(), [2, 3, 2, 2, 2]);
+  assert.equal((await app.inject({ method: 'DELETE', url: '/v1/me' })).statusCode, 401);
+  assert.deepEqual(counts(), [2, 3, 2, 2, 2]);
+
+  const res = await app.inject({ method: 'DELETE', url: '/v1/me', headers: a });
+  assert.equal(res.statusCode, 204);
+  assert.match(String(res.headers['set-cookie']), new RegExp(`${SESSION_COOKIE}=;`));
+  assert.deepEqual(counts(), [1, 1, 1, 1, 1]);
+  assert.equal((await app.inject({ url: '/v1/me', headers: a })).statusCode, 401);
+  assert.equal((await app.inject({ url: '/v1/share/' + tokens[0] })).statusCode, 404);
+  assert.equal((await app.inject({ url: '/v1/me', headers: b })).statusCode, 200);
+  assert.equal((await app.inject({ url: '/v1/share/' + tokens[1] })).statusCode, 200);
+  await app.close();
+  db.close();
+});
