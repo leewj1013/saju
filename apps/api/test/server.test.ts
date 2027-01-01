@@ -87,7 +87,7 @@ test('POST /v1/events: 허용한 이벤트만 받고 속성은 허용 목록으�
 test('웹 배포: 정적 파일 캐시 · 앱 경로 새로고침 · API 404 · 보안 헤더', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'saju-web-'));
   try {
-    fs.writeFileSync(path.join(root, 'index.html'), '<!DOCTYPE html>\n<html lang="en">\n  <head>\n    <title>Saju Project</title>\n  </head>\n</html>');
+    fs.writeFileSync(path.join(root, 'index.html'), '<!DOCTYPE html>\n<html lang="en">\n  <head>\n    <title>Saju Project</title>\n  </head>\n  <body><div id="root"></div></body>\n</html>');
     fs.writeFileSync(path.join(root, 'manifest.webmanifest'), '{"name":"사주"}');
     fs.mkdirSync(path.join(root, '_expo', 'static', 'js', 'web'), { recursive: true });
     fs.writeFileSync(path.join(root, '_expo', 'static', 'js', 'web', 'entry-abc123.js'), 'console.log(1)');
@@ -101,6 +101,7 @@ test('웹 배포: 정적 파일 캐시 · 앱 경로 새로고침 · API 404 · 
     assert.match(home.body, /<title>사주 四柱/);
     assert.match(home.body, /<meta property="og:image" content="https:\/\/beta\.example\.com\/og\.jpg" \/>/);
     assert.match(home.body, /<link rel="manifest" href="\/manifest\.webmanifest" \/>/);
+    assert.match(home.body, /<div id="root"><div [^>]*><img src="\/icon-512\.png"/); // 앱이 뜨기 전 로딩 화면
     assert.equal(home.headers['cache-control'], 'no-cache');
     assert.equal(home.headers['x-robots-tag'], 'noindex, nofollow');
     assert.equal(home.headers['x-content-type-options'], 'nosniff');

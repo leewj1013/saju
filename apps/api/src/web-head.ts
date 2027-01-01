@@ -4,6 +4,11 @@
 const SITE_TITLE = '사주 四柱 — 만세력 사주 풀이';
 const SITE_DESCRIPTION = '생년월일시로 사주팔자를 세우고 오늘의 운세, 총운, 기본 성향, 재물·직업·연애운, 대운 흐름을 풀어 드립니다.';
 
+// 앱 코드를 받는 동안 보이는 로딩 화면. #root 안에 두면 앱이 처음 그려질 때 React가 지운다.
+// 휴대폰이 띄우는 설치형 앱 시작 화면의 로고 크기는 정할 수 없어, 바로 이어지는 이 화면에서 크게 보여 준다
+const LOADING = '<div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#FEFEFE">'
+  + '<img src="/icon-512.png" alt="사주 불러오는 중" fetchpriority="high" style="width:min(82vw,70vh,440px);height:auto" /></div>';
+
 /** Expo 웹 빌드의 index.html(기본 템플릿: lang="en", 제목만 있음)에 한국어 · 미리보기 · 앱 설치 정보를 넣는다 */
 export function webHead(html: string, publicUrl = '') {
   const base = publicUrl.replace(/\/$/, ''); // 미리보기 이미지는 절대 주소여야 카카오톡 · 페이스북이 읽는다
@@ -25,5 +30,6 @@ export function webHead(html: string, publicUrl = '') {
     '<link rel="apple-touch-icon" href="/apple-touch-icon.png" />',
     '<meta name="apple-mobile-web-app-title" content="사주" />',
   ].filter(Boolean).join('\n    ');
-  return html.replace('<html lang="en">', '<html lang="ko">').replace(/<title>[^<]*<\/title>/, head);
+  return html.replace('<html lang="en">', '<html lang="ko">').replace(/<title>[^<]*<\/title>/, head)
+    .replace('<div id="root"></div>', `<div id="root">${LOADING}</div>`);
 }
